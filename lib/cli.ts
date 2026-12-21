@@ -520,8 +520,16 @@ function splitCommandTokens(commandSpec: string): string[] {
   return tokens;
 }
 
+function isExistingFile(filePath: string): boolean {
+  try {
+    return fs.statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function resolveWindowsExecutable(bin: string): string | null {
-  if (fs.existsSync(bin)) return bin;
+  if (isExistingFile(bin)) return bin;
   const pathDirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
   const pathext = (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD')
     .split(';')
@@ -532,7 +540,7 @@ function resolveWindowsExecutable(bin: string): string | null {
   for (const dir of pathDirs) {
     const candidates = hasExt ? [path.join(dir, bin)] : pathext.map((ext) => path.join(dir, `${bin}${ext}`));
     for (const candidate of candidates) {
-      if (fs.existsSync(candidate)) {
+      if (isExistingFile(candidate)) {
         return candidate;
       }
     }
@@ -832,8 +840,11 @@ async function runConfigCommand(options: {
     let runResult;
     if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(bin)) {
       const comspec = process.env.ComSpec || 'cmd.exe';
-      runResult = spawnSync(comspec, ['/d', '/s', '/c', bin, ...editorArgs, tempFile], {
+      const cmdQuote = (arg: string) => `"${arg.replace(/"/g, '""')}"`;
+      const cmdLine = [bin, ...editorArgs, tempFile].map(cmdQuote).join(' ');
+      runResult = spawnSync(comspec, ['/d', '/s', '/c', `"${cmdLine}"`], {
         stdio: 'inherit',
+        windowsVerbatimArguments: true,
       });
     } else {
       runResult = spawnSync(bin, [...editorArgs, tempFile], { stdio: 'inherit' });

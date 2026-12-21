@@ -152,6 +152,7 @@ test('runStdioMcpServer speaks NDJSON, emits zero bytes for notifications, and e
   input.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\r\n`);
   input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' })}\n`);
   input.write('not-valid-json\n');
+  input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'ping' })}`);
   input.end();
 
   const code = await serverPromise;
@@ -161,7 +162,7 @@ test('runStdioMcpServer speaks NDJSON, emits zero bytes for notifications, and e
     .trim()
     .split('\n')
     .map((line) => JSON.parse(line));
-  assert.equal(frames.length, 3);
+  assert.equal(frames.length, 4);
   assert.equal(frames[0].id, 1);
   assert.equal(frames[1].id, 2);
   assert.deepEqual(
@@ -169,6 +170,36 @@ test('runStdioMcpServer speaks NDJSON, emits zero bytes for notifications, and e
     ['pharol_search', 'pharol_read', 'pharol_paper', 'pharol_config']
   );
   assert.equal(frames[2].error.code, -32700);
+  assert.equal(frames[3].id, 3);
+  assert.deepEqual(frames[3].result, {});
+});
+
+test('POST /api/mcp blocks pharol_config mutations when PHAROL_ORIGIN is set', async () => {
+  const prevOrigin = process.env.PHAROL_ORIGIN;
+  process.env.PHAROL_ORIGIN = 'https://pharol.example';
+  try {
+    const res = await mcpPOST(
+      new NextRequest('https://pharol.example/api/mcp', {
+        method: 'POST',
+        headers: {
+          Host: 'pharol.example',
+          Origin: 'https://pharol.example',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 'mut-1',
+          method: 'tools/call',
+          params: { name: 'pharol_config', arguments: { action: 'set', path: 'fusion.method', value: 'consensus' } },
+        }),
+      })
+    );
+    assert.equal(res.status, 403);
+    assert.equal((await res.json()).error.code, -32003);
+  } finally {
+    if (prevOrigin === undefined) delete process.env.PHAROL_ORIGIN;
+    else process.env.PHAROL_ORIGIN = prevOrigin;
+  }
 });
 
 test('renderReaderMarkdown formats headings, quotes, code blocks, and lists cleanly', () => {

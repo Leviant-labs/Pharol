@@ -115,7 +115,16 @@ export async function PATCH(req: NextRequest) {
             cookieUpdated = true;
           }
         } catch {
-          effectiveCookieConfig = cookieConfig;
+          // Drop stale cookie entries for fields that were updated in the vault so old
+          // cookie values never shadow the newly persisted vault credentials.
+          if (patch && typeof patch === 'object' && !Array.isArray(patch)) {
+            const pruned: UserProviderConfig = { ...cookieConfig };
+            for (const key of Object.keys(patch as Record<string, unknown>)) {
+              delete pruned[key as keyof UserProviderConfig];
+            }
+            effectiveCookieConfig = pruned;
+            cookieUpdated = true;
+          }
         }
       }
       const response = NextResponse.json(

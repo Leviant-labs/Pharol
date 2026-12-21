@@ -52,6 +52,45 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutM
   }
 }
 
+async function fetchPublicWithRedirects(
+  initialUrl: string,
+  options: RequestInit = {},
+  timeoutMs = 5000,
+  maxRedirects = 5
+): Promise<{ res: Response; finalUrl: string }> {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (!validateFeedUrl(currentUrl)) {
+      throw new ReaderError(
+        'invalid_url',
+        'Reader requires a public HTTP(S) URL without embedded credentials'
+      );
+    }
+    const res = await fetchWithTimeout(
+      currentUrl,
+      { ...options, redirect: 'manual' },
+      timeoutMs
+    );
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location || hop === maxRedirects) {
+        return { res, finalUrl: currentUrl };
+      }
+      const nextUrl = new URL(location, currentUrl).toString();
+      if (!validateFeedUrl(nextUrl)) {
+        throw new ReaderError(
+          'invalid_url',
+          'Resolved redirect target must be a public HTTP(S) URL'
+        );
+      }
+      currentUrl = nextUrl;
+      continue;
+    }
+    return { res, finalUrl: res.url && validateFeedUrl(res.url) ? res.url : currentUrl };
+  }
+  throw new ReaderError('unavailable', 'Too many redirects');
+}
+
 /**
  * Unwrap Bing or Google News redirect wrappers (`GNewsUrlCache` + `Fbv4je` RPC + HTML fallback)
  */
@@ -59,7 +98,14 @@ async function resolveTargetUrl(rawUrl: string): Promise<string> {
   const unwrapped = extractBingTargetUrl(rawUrl);
   if (unwrapped !== rawUrl) return unwrapped;
 
-  if (rawUrl.includes('news.google.com/')) {
+  let isGoogleNewsHost = false;
+  try {
+    isGoogleNewsHost = new URL(rawUrl).hostname.toLowerCase() === 'news.google.com';
+  } catch {
+    return rawUrl;
+  }
+
+  if (isGoogleNewsHost) {
     const token = extractGoogleNewsToken(rawUrl);
     const cache = new GNewsUrlCache();
     if (token) {
@@ -73,20 +119,21 @@ async function resolveTargetUrl(rawUrl: string): Promise<string> {
     }
 
     try {
-      const res = await fetchWithTimeout(
+      const { res, finalUrl } = await fetchPublicWithRedirects(
         rawUrl,
-        { redirect: 'follow', headers: { 'User-Agent': BROWSER_UA } },
+        { headers: { 'User-Agent': BROWSER_UA } },
         4000
       );
-      if (res.url && !res.url.includes('news.google.com/')) {
-        return res.url;
+      if (finalUrl && !finalUrl.includes('news.google.com/')) {
+        return finalUrl;
       }
       const html = await res.text();
       const canonical = html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i)?.[1];
-      if (canonical && !canonical.includes('news.google.com/')) return canonical;
+      if (canonical && !canonical.includes('news.google.com/') && validateFeedUrl(canonical)) return canonical;
       const dataUrl = html.match(/data-n-au=["']([^"']+)["']/i)?.[1];
-      if (dataUrl && dataUrl.startsWith('http')) return dataUrl;
-    } catch {
+      if (dataUrl && dataUrl.startsWith('http') && validateFeedUrl(dataUrl)) return dataUrl;
+    } catch (err) {
+      if (err instanceof ReaderError && err.code === 'invalid_url') throw err;
       // continue with original
     }
   }
@@ -701,7 +748,7 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
     let hasNoscriptOrSpaShell = false;
 
     try {
-      const res = await fetchWithTimeout(
+      const { res, finalUrl } = await fetchPublicWithRedirects(
         targetUrl,
         {
           headers: {
@@ -719,11 +766,11 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
         if (contentType.includes('application/pdf')) {
           return {
             url: rawUrl,
-            resolvedUrl: targetUrl,
+            resolvedUrl: finalUrl,
             title: 'Document PDF',
             siteName: domain,
             type: 'pdf',
-            pdfUrl: targetUrl,
+            pdfUrl: finalUrl,
             paragraphs: ['PDF stream ready for download or viewing.'],
             readingTimeMinutes: 5,
             accessType: initialAccess,
@@ -736,7 +783,7 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
           /id=["'](?:root|app|__next)["']/i.test(rawHtml);
         isSchemaSubscription = hasSubscriptionJsonLd(rawHtml);
         hasCloudflareChallenge = classifyCloudflareOrChallenge(res.status, res.headers, rawHtml);
-        directResult = extractFromHtml(rawHtml, res.url || targetUrl);
+        directResult = extractFromHtml(rawHtml, finalUrl);
       } else if (res.status === 403 || res.status === 503) {
         const rawErrorHtml = (await res.text()).slice(0, 128 * 1024);
         hasCloudflareChallenge = classifyCloudflareOrChallenge(
@@ -745,7 +792,8 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
           rawErrorHtml
         );
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof ReaderError && err.code === 'invalid_url') throw err;
       // Fall through cleanly to failure-aware external extractors
     }
 
@@ -867,7 +915,8 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
       accessBlocked: true,
       isFallback: true,
     };
-  } catch {
+  } catch (err) {
+    if (err instanceof ReaderError) throw err;
     throw new ReaderError('unavailable', 'Unable to render readable content');
   }
 }

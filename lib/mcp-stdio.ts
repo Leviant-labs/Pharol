@@ -1,3 +1,4 @@
+import { StringDecoder } from 'node:string_decoder';
 import { handleMcpMessage, type McpExecutionContext } from './mcp-server';
 import { buildJsonRpcError } from './mcp-tools';
 
@@ -12,7 +13,8 @@ export interface StdioMcpOptions {
 
 /**
  * Standalone NDJSON stdio MCP transport.
- * - Buffers partial chunks across reads and tolerates CRLF/LF delimiters.
+ * - Buffers partial chunks across reads, handles multi-byte UTF-8 via StringDecoder, and tolerates CRLF/LF delimiters.
+ * - Drains queued/in-flight requests cleanly on stdin EOF before closing.
  * - Caps individual frames at 1 MB to bound memory usage.
  * - Never writes diagnostics to stdout and never replies to notifications.
  */
@@ -22,16 +24,19 @@ export async function runStdioMcpServer(options: StdioMcpOptions): Promise<numbe
   const stderr = options.stderr ?? process.stderr;
 
   return new Promise<number>((resolve) => {
+    const decoder = new StringDecoder('utf8');
     let buffer = '';
-    let closed = false;
+    let aborted = false;
+    let finishing = false;
     let queue = Promise.resolve();
 
     const writeFrame = (frame: Record<string, unknown>) => {
-      if (closed) return;
+      if (aborted) return;
       output.write(`${JSON.stringify(frame)}\n`);
     };
 
     const processLine = async (rawLine: string) => {
+      if (aborted) return;
       const line = rawLine.trim();
       if (!line) return;
 
@@ -62,15 +67,25 @@ export async function runStdioMcpServer(options: StdioMcpOptions): Promise<numbe
       }
     };
 
-    const finish = () => {
-      if (closed) return;
-      closed = true;
+    const cleanupListeners = () => {
+      input.off('data', onData);
+      input.off('end', onEnd);
+      input.off('error', onAbort);
+      process.off('SIGINT', onAbort);
+      process.off('SIGTERM', onAbort);
+    };
+
+    const onAbort = () => {
+      if (aborted) return;
+      aborted = true;
+      finishing = true;
       cleanupListeners();
-      void queue.finally(() => resolve(0));
+      resolve(0);
     };
 
     const onData = (chunk: Buffer | string) => {
-      buffer += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+      if (aborted || finishing) return;
+      buffer += typeof chunk === 'string' ? chunk : decoder.write(chunk);
       if (Buffer.byteLength(buffer, 'utf8') > MAX_LINE_BYTES && !buffer.includes('\n')) {
         buffer = '';
         writeFrame(buildJsonRpcError(null, -32600, 'Invalid Request: frame exceeds 1 MB limit'));
@@ -89,29 +104,27 @@ export async function runStdioMcpServer(options: StdioMcpOptions): Promise<numbe
     };
 
     const onEnd = () => {
+      if (aborted || finishing) return;
+      finishing = true;
+      buffer += decoder.end();
       if (buffer.trim()) {
         const remaining = buffer;
         buffer = '';
         queue = queue.then(() => processLine(remaining));
       }
-      finish();
-    };
-
-    const onSignal = () => finish();
-
-    const cleanupListeners = () => {
-      input.off('data', onData);
-      input.off('end', onEnd);
-      input.off('error', onSignal);
-      process.off('SIGINT', onSignal);
-      process.off('SIGTERM', onSignal);
+      void queue.finally(() => {
+        if (aborted) return;
+        aborted = true;
+        cleanupListeners();
+        resolve(0);
+      });
     };
 
     input.on('data', onData);
     input.on('end', onEnd);
-    input.on('error', onSignal);
-    process.on('SIGINT', onSignal);
-    process.on('SIGTERM', onSignal);
+    input.on('error', onAbort);
+    process.on('SIGINT', onAbort);
+    process.on('SIGTERM', onAbort);
 
     if ('resume' in input && typeof input.resume === 'function') {
       input.resume();

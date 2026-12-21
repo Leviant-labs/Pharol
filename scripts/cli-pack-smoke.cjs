@@ -31,10 +31,26 @@ function log(message) {
   process.stdout.write(`[cli-pack-smoke] ${message}\n`);
 }
 
-/** npm must run through a shell on Windows (`npm.cmd` shim). */
+function resolveNpmCliJs() {
+  const candidates = [
+    process.env.npm_execpath,
+    path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    path.join(path.dirname(process.execPath), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+  ];
+  return candidates.find((p) => p && fs.existsSync(p)) || null;
+}
+
+/** Invoke npm cleanly without shell interpolation warnings or path-space fragility. */
 function runNpm(args, options = {}) {
-  return execFileSync('npm', args, {
-    shell: isWindows,
+  const npmCliJs = resolveNpmCliJs();
+  if (npmCliJs) {
+    return execFileSync(process.execPath, [npmCliJs, ...args], {
+      stdio: 'inherit',
+      timeout: 600_000,
+      ...options,
+    });
+  }
+  return execFileSync(isWindows ? 'npm.cmd' : 'npm', args, {
     stdio: 'inherit',
     timeout: 600_000,
     ...options,

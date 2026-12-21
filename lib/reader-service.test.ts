@@ -216,4 +216,24 @@ describe('reader-service (Phase 3 keyless-first & classification)', () => {
       );
     }
   });
+
+  it('blocks HTTP redirects to private/loopback targets with ReaderError invalid_url', async () => {
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(null, {
+        status: 302,
+        headers: { Location: 'http://127.0.0.1:8080/internal' },
+      })) as unknown as typeof fetch;
+    try {
+      await assert.rejects(
+        () => readWebpage('https://example.org/redirect-to-internal'),
+        (err: unknown) =>
+          err instanceof Error &&
+          err.name === 'ReaderError' &&
+          (err as { code?: string }).code === 'invalid_url'
+      );
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

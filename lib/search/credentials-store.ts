@@ -260,7 +260,6 @@ async function withVaultLock<T>(credPath: string, task: () => Promise<T>): Promi
         const stats = await fs.promises.stat(lockPath);
         if (Date.now() - stats.mtimeMs > LOCK_STALE_MS) {
           await fs.promises.unlink(lockPath).catch(() => undefined);
-          continue;
         }
       } catch {
         // Lock was released between the failed open and the stat; retry.

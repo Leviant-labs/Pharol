@@ -129,6 +129,8 @@ export function KeysQuotasTab({
           ? 'Saved keys removed.'
           : Object.values(patch).includes(null)
           ? 'Saved setting removed.'
+          : vaultActive
+          ? 'Saved to Shared Engine Vault (synced with CLI & MCP). Blank fields keep existing keys.'
           : 'Saved securely for eight hours. Blank fields keep existing keys.'
       );
     } catch (error) {

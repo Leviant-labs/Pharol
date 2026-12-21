@@ -62,7 +62,9 @@ export async function POST(req: NextRequest) {
   const providerContext = requestProviderContext(req);
   const localVault = isLocalVaultEnabledForHttp(req);
   const allowMutations =
-    sameOrigin(req, true, { requireLoopbackFallback: true }) && !hasProxyForwardingHeaders(req);
+    !process.env.PHAROL_ORIGIN &&
+    sameOrigin(req, true, { requireLoopbackFallback: true }) &&
+    !hasProxyForwardingHeaders(req);
 
   const response = await handleMcpMessage(body, {
     providerContext,
