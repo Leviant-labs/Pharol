@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "pharol": {
+      "command": "npx",
+      "args": ["-y", "@leviant-labs/pharol-cli", "mcp"]
+    }
+  }
+}

@@ -1,5 +1,6 @@
 const {
   copyFileSync,
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -15,14 +16,20 @@ const rootSources = [
   'browser-transport',
   'cli',
   'instant-tools',
+  'mcp-server',
+  'mcp-stdio',
+  'mcp-tools',
   'news-service',
   'openalex',
+  'paper-tools',
   'provider-config',
   'reader-service',
   'search-engine',
   'search-types',
   'server-cache',
   'server-search',
+  'suggest-service',
+  'weather-service',
 ];
 
 const recursiveDirs = ['providers', 'search'];
@@ -33,8 +40,6 @@ const FORBIDDEN_MODULES = new Set([
   'local-storage',
   'provider-credentials',
   'user-provider-headers',
-  'mcp-tools',
-  'paper-tools',
 ]);
 
 function copy(source, destination) {
@@ -102,7 +107,16 @@ function verifyStagedImports(libDir) {
 rmSync(sourceRoot, { recursive: true, force: true });
 
 // Stage allowlisted root TypeScript modules plus recursive provider/search modules (excluding tests).
-for (const name of rootSources) copy(`lib/${name}.ts`, `source/lib/${name}.ts`);
+// Newer modules (mcp-server/mcp-stdio/suggest-service/weather-service) land in companion slices;
+// skip absent sources so this branch still stages cleanly before integration.
+for (const name of rootSources) {
+  const sourcePath = resolve(root, `lib/${name}.ts`);
+  if (!existsSync(sourcePath)) {
+    console.warn(`stage-cli: skipping missing optional source lib/${name}.ts`);
+    continue;
+  }
+  copy(`lib/${name}.ts`, `source/lib/${name}.ts`);
+}
 for (const dir of recursiveDirs) {
   copyTree(resolve(root, 'lib', dir), resolve(sourceRoot, 'lib', dir));
 }
@@ -114,4 +128,8 @@ for (const project of ['searxng', 'paper-search']) {
     const file = `third_party/${project}/${name}`;
     copy(file, file);
   }
+}
+
+if (existsSync(resolve(root, 'LICENSE'))) {
+  copy('LICENSE', 'LICENSE');
 }

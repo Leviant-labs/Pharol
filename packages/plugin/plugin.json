@@ -1,0 +1,20 @@
+{
+  "name": "pharol",
+  "displayName": "Pharol Search",
+  "version": "0.2.0",
+  "description": "Privacy-focused metasearch, page reader, and academic citation search for AI clients. Agents search the web, code, news, and papers through one compact local MCP server with a shared credential vault.",
+  "author": {
+    "name": "Leviant Labs",
+    "url": "https://github.com/Leviant-labs/Pharol"
+  },
+  "homepage": "https://github.com/Leviant-labs/Pharol",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Leviant-labs/Pharol.git"
+  },
+  "suggestedPrompts": [
+    "Use pharol_search with !news from:today in:portugal to summarise today's Portuguese headlines, preferring open-access sources (access:open-wire).",
+    "Use pharol_search with !docs to find current library documentation, then !gh to compare the top matching GitHub repositories.",
+    "Use pharol_paper to resolve a DOI, then walk its citing and referenced papers (citation graph) and fetch open-access fulltext where available."
+  ]
+}
