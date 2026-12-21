@@ -22,6 +22,8 @@ interface KeysQuotasTabProps {
   cookieBytes: { usedBytes: number; maxBytes: number };
   liveCooldowns: LiveCooldownSummary[];
   envKeysActive?: Record<string, boolean>;
+  vaultActive?: boolean;
+  keySources?: Record<string, string>;
   onKeysUpdated: (
     next: ProviderKeyStatus,
     meta?: { usedBytes: number; maxBytes: number }
@@ -53,6 +55,8 @@ export function KeysQuotasTab({
   cookieBytes,
   liveCooldowns,
   envKeysActive = {},
+  vaultActive = false,
+  keySources = {},
   onKeysUpdated,
 }: KeysQuotasTabProps) {
   const [draft, setDraft] = useState<UserProviderConfig>({});
@@ -85,6 +89,21 @@ export function KeysQuotasTab({
   const usagePct = Math.min(100, Math.round((estimatedTotalBytes / maxBytes) * 100));
   const isNearCap = estimatedTotalBytes >= maxBytes * 0.85;
   const isOverCap = estimatedTotalBytes > maxBytes;
+
+  const sourceLabelFor = (
+    field: string,
+    isConfigured: boolean,
+    envActive: boolean,
+    keyless: boolean | undefined
+  ): string => {
+    const source = keySources[field];
+    if (source === 'vault' && isConfigured) return 'Vault active';
+    if (source === 'cookie' && isConfigured) return 'Cookie active';
+    if (source === 'env') return 'Env active';
+    if (isConfigured) return vaultActive ? 'Vault active' : 'Cookie active';
+    if (envActive) return 'Env active';
+    return keyless ? 'Keyless ready' : 'Key optional';
+  };
 
   const save = async (patch: Record<string, string | null>, clear = false) => {
     setBusy(true);
@@ -179,6 +198,18 @@ export function KeysQuotasTab({
           Keys are encrypted with AES-256-GCM in an HttpOnly cookie (8h TTL) and only used after keyless tiers hit cooldown or under keyed strategies.
         </p>
 
+        {vaultActive && (
+          <div className="squircle-sm pharol-glass-inset px-3 py-2.5 space-y-1">
+            <p className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+              {'Shared Engine Vault · synced with CLI & MCP'}
+            </p>
+            <p className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
+              Keys saved here on this machine are shared with the Pharol CLI and MCP server.
+              On Windows, NTFS user profile ACLs govern who can access the vault files.
+            </p>
+          </div>
+        )}
+
         {/* Live Cooldowns */}
         <div className="pt-2 border-t border-neutral-900/10 dark:border-white/[0.07]">
           <div className="flex items-center gap-1.5 text-[0.75rem] font-medium text-neutral-700 dark:text-neutral-200 mb-1.5">
@@ -244,13 +275,7 @@ export function KeysQuotasTab({
                       {spec.label}
                     </label>
                     <span className="font-mono text-[0.6875rem] text-neutral-500 dark:text-neutral-400">
-                      {isConfigured
-                        ? 'Cookie active'
-                        : envActive
-                        ? 'Env active'
-                        : spec.rateMeta.keyless
-                        ? 'Keyless ready'
-                        : 'Key optional'}
+                      {sourceLabelFor(field, isConfigured, envActive, Boolean(spec.rateMeta.keyless))}
                     </span>
                   </div>
 
@@ -303,12 +328,22 @@ export function KeysQuotasTab({
 
           {openDeepWikiSpec && (
             <div className="squircle-md pharol-glass-inset p-3 space-y-1.5">
-              <label
-                htmlFor="opendeepwiki-url-input"
-                className="block font-medium text-xs text-neutral-900 dark:text-neutral-100"
-              >
-                Trusted OpenDeepWiki Endpoint
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="opendeepwiki-url-input"
+                  className="font-medium text-xs text-neutral-900 dark:text-neutral-100"
+                >
+                  Trusted OpenDeepWiki Endpoint
+                </label>
+                <span className="font-mono text-[0.6875rem] text-neutral-500 dark:text-neutral-400">
+                  {sourceLabelFor(
+                    'openDeepWikiUrl',
+                    Boolean(configured.openDeepWikiUrl),
+                    false,
+                    true
+                  )}
+                </span>
+              </div>
               <input
                 id="opendeepwiki-url-input"
                 type="url"

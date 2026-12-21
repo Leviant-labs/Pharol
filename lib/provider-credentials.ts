@@ -1,7 +1,11 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { extractUserProviderConfig, USER_PROVIDER_HEADER_MAP } from './user-provider-headers';
-import { sanitizeTrustedBaseUrl } from './search-engine';
 import { readOperatorProviders, type ProviderContext } from './provider-config';
+import {
+  getCredentialStoreMode,
+  readVaultCredentialsSync,
+  validateAndPatchProviderConfig,
+} from './search/credentials-store';
 import type { UserProviderConfig } from './search-types';
 
 export const PROVIDER_COOKIE =
@@ -35,39 +39,30 @@ export function patchProviders(
   patch: unknown,
   options: PatchProvidersOptions = {}
 ): UserProviderConfig {
-  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
-    throw new Error('Expected a provider settings object');
-  }
-  const next = { ...current };
-  for (const [field, value] of Object.entries(patch)) {
-    if (!USER_PROVIDER_HEADER_MAP.some(([name]) => name === field)) {
-      if (options.ignoreUnknown) continue;
-      throw new Error(`Unknown provider setting: ${field}`);
+  return validateAndPatchProviderConfig(current, patch, {
+    ignoreUnknown: options.ignoreUnknown,
+    maxBytes: 2500,
+  });
+}
+
+export function hasProxyForwardingHeaders(req: Request): boolean {
+  return ['x-forwarded-host', 'x-forwarded-for', 'forwarded', 'cf-connecting-ip'].some(
+    (name) => {
+      const value = req.headers.get(name);
+      return value !== null && value.trim().length > 0;
     }
-    const name = field as keyof UserProviderConfig;
-    if (value === null) {
-      delete next[name];
-      continue;
-    }
-    if (typeof value !== 'string' || !/^[\x21-\x7e]{1,512}$/.test(value.trim())) {
-      throw new Error(
-        `Invalid value for ${field}: keys must contain 1–512 printable characters without spaces`
-      );
-    }
-    if (name === 'openDeepWikiUrl') {
-      const url = sanitizeTrustedBaseUrl(value.trim());
-      if (!url) {
-        throw new Error(`${field} must be a trusted HTTPS URL or local HTTP endpoint`);
-      }
-      next[name] = url;
-    } else {
-      next[name] = value.trim();
-    }
-  }
-  if (Buffer.byteLength(JSON.stringify(next)) > 2500) {
-    throw new Error('Combined provider settings are too large');
-  }
-  return next;
+  );
+}
+
+export function isLocalVaultEnabledForHttp(req: Request): boolean {
+  const mode = getCredentialStoreMode();
+  if (mode === 'cookie-only') return false;
+  if (mode === 'local') return sameOrigin(req);
+  return (
+    !process.env.PHAROL_ORIGIN &&
+    sameOrigin(req, false, { requireLoopbackFallback: true }) &&
+    !hasProxyForwardingHeaders(req)
+  );
 }
 
 export function sealProviders(config: UserProviderConfig, now = Date.now()): string {
@@ -138,6 +133,13 @@ export function requestProviders(req: Request): UserProviderConfig {
   // Browser cookies are accepted only on same-origin requests. External MCP clients
   // can supply their own explicit provider headers without receiving browser keys.
   const cookieConfig = sameOrigin(req) ? openProviders(value) : {};
+  if (isLocalVaultEnabledForHttp(req)) {
+    return {
+      ...readVaultCredentialsSync(),
+      ...cookieConfig,
+      ...extractUserProviderConfig(req.headers),
+    };
+  }
   return { ...cookieConfig, ...extractUserProviderConfig(req.headers) };
 }
 

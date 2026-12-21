@@ -1,9 +1,14 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { NextRequest } from 'next/server';
 import { GET, PATCH, DELETE } from '../app/api/providers/route';
 import {
+  hasProxyForwardingHeaders,
+  isLocalVaultEnabledForHttp,
   openProviders,
   sealProviders,
   patchProviders,
@@ -14,6 +19,19 @@ import {
 } from './provider-credentials';
 
 process.env.PHAROL_CREDENTIAL_SECRET = randomBytes(32).toString('hex');
+// Keep loopback vault writes out of the real user profile during tests.
+const vaultTestDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pharol-provider-creds-test-'));
+const prevVaultDataDir = process.env.PHAROL_DATA_DIR;
+const prevVaultCredentialsPath = process.env.PHAROL_CREDENTIALS_PATH;
+process.env.PHAROL_DATA_DIR = vaultTestDir;
+process.env.PHAROL_CREDENTIALS_PATH = path.join(vaultTestDir, 'credentials.enc');
+after(() => {
+  if (prevVaultDataDir === undefined) delete process.env.PHAROL_DATA_DIR;
+  else process.env.PHAROL_DATA_DIR = prevVaultDataDir;
+  if (prevVaultCredentialsPath === undefined) delete process.env.PHAROL_CREDENTIALS_PATH;
+  else process.env.PHAROL_CREDENTIALS_PATH = prevVaultCredentialsPath;
+  fs.rmSync(vaultTestDir, { recursive: true, force: true });
+});
 const origin = 'https://pharol.example';
 function request(method = 'GET', body?: unknown, cookie?: string, source = origin) {
   return new NextRequest(`${origin}/api/providers`, {
@@ -165,6 +183,68 @@ test('providerOrigin and sameOrigin enforce scoped requireLoopbackFallback when 
     assert.equal(providerOrigin(loopbackReq, { requireLoopbackFallback: true }), 'http://127.0.0.1:3000');
     assert.equal(sameOrigin(loopbackReq, true, { requireLoopbackFallback: true }), true);
   } finally {
+    if (prevOrigin === undefined) delete process.env.PHAROL_ORIGIN;
+    else process.env.PHAROL_ORIGIN = prevOrigin;
+  }
+});
+
+test('hasProxyForwardingHeaders detects every proxy forwarding header', () => {
+  const plain = new NextRequest('http://127.0.0.1:3000/api/providers', {
+    headers: { Host: '127.0.0.1:3000', Origin: 'http://127.0.0.1:3000' },
+  });
+  assert.equal(hasProxyForwardingHeaders(plain), false);
+  for (const header of ['x-forwarded-host', 'x-forwarded-for', 'forwarded', 'cf-connecting-ip']) {
+    const proxied = new NextRequest('http://127.0.0.1:3000/api/providers', {
+      headers: { Host: '127.0.0.1:3000', Origin: 'http://127.0.0.1:3000', [header]: '203.0.113.7' },
+    });
+    assert.equal(hasProxyForwardingHeaders(proxied), true, header);
+  }
+});
+
+test('isLocalVaultEnabledForHttp honours auto, local and cookie-only modes', () => {
+  const prevMode = process.env.PHAROL_CREDENTIAL_STORE_MODE;
+  const prevOrigin = process.env.PHAROL_ORIGIN;
+  const loopback = () =>
+    new NextRequest('http://127.0.0.1:3000/api/providers', {
+      headers: { Host: '127.0.0.1:3000', Origin: 'http://127.0.0.1:3000' },
+    });
+  const hosted = () =>
+    new NextRequest('https://pharol.example/api/providers', {
+      headers: { Host: 'pharol.example', Origin: 'https://pharol.example' },
+    });
+  try {
+    delete process.env.PHAROL_CREDENTIAL_STORE_MODE;
+    delete process.env.PHAROL_ORIGIN;
+    assert.equal(isLocalVaultEnabledForHttp(loopback()), true);
+    assert.equal(isLocalVaultEnabledForHttp(hosted()), false);
+
+    const proxiedLoopback = new NextRequest('http://127.0.0.1:3000/api/providers', {
+      headers: {
+        Host: '127.0.0.1:3000',
+        Origin: 'http://127.0.0.1:3000',
+        'x-forwarded-for': '198.51.100.9',
+      },
+    });
+    assert.equal(isLocalVaultEnabledForHttp(proxiedLoopback), false);
+
+    process.env.PHAROL_ORIGIN = 'https://pharol.example';
+    assert.equal(isLocalVaultEnabledForHttp(loopback()), false);
+    delete process.env.PHAROL_ORIGIN;
+
+    process.env.PHAROL_CREDENTIAL_STORE_MODE = 'local';
+    assert.equal(isLocalVaultEnabledForHttp(hosted()), true);
+    assert.equal(isLocalVaultEnabledForHttp(loopback()), true);
+    const crossOrigin = new NextRequest('https://pharol.example/api/providers', {
+      headers: { Host: 'pharol.example', Origin: 'https://attacker.example' },
+    });
+    assert.equal(isLocalVaultEnabledForHttp(crossOrigin), false);
+
+    process.env.PHAROL_CREDENTIAL_STORE_MODE = 'cookie-only';
+    assert.equal(isLocalVaultEnabledForHttp(loopback()), false);
+    assert.equal(isLocalVaultEnabledForHttp(hosted()), false);
+  } finally {
+    if (prevMode === undefined) delete process.env.PHAROL_CREDENTIAL_STORE_MODE;
+    else process.env.PHAROL_CREDENTIAL_STORE_MODE = prevMode;
     if (prevOrigin === undefined) delete process.env.PHAROL_ORIGIN;
     else process.env.PHAROL_ORIGIN = prevOrigin;
   }
