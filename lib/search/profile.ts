@@ -30,7 +30,7 @@ export async function loadSearchProfile(
 
   if (overrides?.profile) {
     const candidate = overrides.profile.trim();
-    if (candidate in PROFILE_PRESETS) {
+    if (Object.hasOwn(PROFILE_PRESETS, candidate)) {
       base = cloneSearchProfile(PROFILE_PRESETS[candidate as ProfilePresetName]);
     } else {
       const loadedOverlay = await readJsonWithMtime<unknown>(candidate);

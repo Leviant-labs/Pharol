@@ -16,6 +16,7 @@ import { resolveProviderConfig, type ProviderContext } from './provider-config';
 import { loadSearchProfile } from './search/profile';
 import { ARXIV_403_MS, executeWithKeylessFirst } from './search/runtime';
 import { GNewsUrlCache } from './search/storage';
+import { validateFeedUrl } from './search/url-utils';
 import { isCooldownActive, recordCooldown, recordSuccess } from './server-cache';
 import {
   classifySourceAccess,
@@ -519,10 +520,59 @@ function extractFromHtml(html: string, resolvedUrl: string): ReaderContent {
 }
 
 export class ReaderError extends Error {
-  constructor(public readonly code: 'missing_url' | 'unavailable', message: string) {
+  constructor(public readonly code: 'missing_url' | 'invalid_url' | 'unavailable', message: string) {
     super(message);
     this.name = 'ReaderError';
   }
+}
+
+/**
+ * Formats extracted `ReaderContent` as clean Markdown with headings, quotes, code fences, and lists.
+ */
+export function renderReaderMarkdown(content: ReaderContent): string {
+  const parts: string[] = [];
+  if (content.title) {
+    parts.push(`# ${content.title}`);
+  }
+
+  const meta: string[] = [];
+  if (content.siteName) meta.push(content.siteName);
+  if (content.byline) meta.push(content.byline);
+  if (content.publishedTime) meta.push(content.publishedTime);
+  if (content.resolvedUrl || content.url) meta.push(content.resolvedUrl || content.url);
+  if (meta.length > 0) {
+    parts.push(`_${meta.join(' · ')}_`);
+  }
+
+  if (content.blocks && content.blocks.length > 0) {
+    for (const block of content.blocks) {
+      if (block.type === 'h2') {
+        parts.push(`## ${block.text}`);
+      } else if (block.type === 'h3') {
+        parts.push(`### ${block.text}`);
+      } else if (block.type === 'quote') {
+        parts.push(
+          block.text
+            .split('\n')
+            .map((line) => `> ${line}`)
+            .join('\n')
+        );
+      } else if (block.type === 'code') {
+        parts.push(`\`\`\`\n${block.text}\n\`\`\``);
+      } else if (block.type === 'ul') {
+        const items = block.items && block.items.length > 0 ? block.items : [block.text];
+        parts.push(items.map((item) => `- ${item}`).join('\n'));
+      } else if (block.text) {
+        parts.push(block.text);
+      }
+    }
+  } else {
+    for (const paragraph of content.paragraphs) {
+      if (paragraph) parts.push(paragraph);
+    }
+  }
+
+  return parts.join('\n\n').trim();
 }
 
 function classifyCloudflareOrChallenge(status: number, headers: Headers, rawHtml: string): boolean {
@@ -545,11 +595,24 @@ function classifyCloudflareOrChallenge(status: number, headers: Headers, rawHtml
 export async function readWebpage(url: string, context: ProviderContext = {}): Promise<ReaderContent> {
   const rawUrl = url.trim();
   if (!rawUrl) throw new ReaderError('missing_url', 'Missing target URL');
+  const safeInitialUrl = validateFeedUrl(rawUrl);
+  if (!safeInitialUrl) {
+    throw new ReaderError(
+      'invalid_url',
+      'Reader requires a public HTTP(S) URL without embedded credentials'
+    );
+  }
   const providers = resolveProviderConfig(context);
   const profile = await loadSearchProfile();
 
   try {
-    const targetUrl = await resolveTargetUrl(rawUrl);
+    const targetUrl = await resolveTargetUrl(safeInitialUrl);
+    if (!validateFeedUrl(targetUrl)) {
+      throw new ReaderError(
+        'invalid_url',
+        'Resolved redirect target must be a public HTTP(S) URL'
+      );
+    }
     const parsedTarget = new URL(targetUrl);
     const domain = parsedTarget.hostname.replace(/^www\./, '');
 

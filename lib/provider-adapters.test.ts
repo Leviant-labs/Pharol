@@ -136,17 +136,17 @@ test('news and reader share HTTP/MCP credential handling and keep browser keys s
   assert.equal(header('api.keenable.ai/mcp', 'x-api-key'), 'operator-keenable');
   assert.equal(header('example.org/report', 'authorization'), null);
   calls.clear();
-  const mcpReader = await mcpCall('read_webpage', { url: articleUrl }, { origin, cookie, 'x-pharol-firecrawl-key': 'explicit-firecrawl' });
+  const mcpReader = await mcpCall('pharol_read', { url: articleUrl, format: 'json' }, { origin, cookie, 'x-pharol-firecrawl-key': 'explicit-firecrawl' });
   assert.equal(mcpReader.status, 200);
   assert.doesNotMatch(await mcpReader.text(), /explicit-firecrawl|browser-keenable/);
   assert.equal(header('api.firecrawl.dev/v2/scrape', 'authorization'), 'Bearer explicit-firecrawl');
   assert.equal(header('api.keenable.ai/mcp', 'x-api-key'), 'browser-keenable');
   calls.clear();
-  await mcpCall('news_search', { query: 'fixture' }, { origin, cookie });
+  await mcpCall('pharol_search', { query: 'fixture', category: 'news' }, { origin, cookie });
   assert.equal(header('agent.tinyfish.ai/mcp', 'x-api-key'), 'browser-tinyfish');
   calls.clear();
   clearSearchCache();
-  await mcpCall('news_search', { query: 'fixture' }, { origin: 'https://other.example', cookie });
+  await mcpCall('pharol_search', { query: 'fixture', category: 'news' }, { origin: 'https://other.example', cookie });
   assert.equal(header('agent.tinyfish.ai/mcp', 'x-api-key'), 'operator-tinyfish');
   const badUrl = await readerGET(new NextRequest(origin + '/api/reader'));
   assert.equal(badUrl.status, 400);
@@ -160,7 +160,7 @@ test('unconfigured providers keep keyless behavior and hosted OpenAlex receives 
   await readerGET(new NextRequest(origin + readerPath));
   assert.equal(header('r.jina.ai/https://example.org/report', 'authorization'), null);
   assert.equal(header('api.firecrawl.dev/v2/scrape', 'authorization'), null);
-  assert.equal((await mcpCall('openalex_status', {})).status, 200);
+  assert.equal((await mcpCall('pharol_paper', { action: 'status' })).status, 200);
   assert.equal(header('api.openalex.org/rate-limit', 'authorization'), 'Bearer operator-openalex');
 });
 

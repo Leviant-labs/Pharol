@@ -198,4 +198,22 @@ describe('reader-service (Phase 3 keyless-first & classification)', () => {
       globalThis.fetch = origFetch;
     }
   });
+
+  it('rejects non-public/SSRF URLs and embedded credentials with ReaderError invalid_url', async () => {
+    for (const badUrl of [
+      'http://127.0.0.1:8080/admin',
+      'http://localhost:3000/api/config',
+      'http://169.254.169.254/latest/meta-data/',
+      'https://user:pass@example.org/private',
+      'file:///etc/passwd',
+    ]) {
+      await assert.rejects(
+        () => readWebpage(badUrl),
+        (err: unknown) =>
+          err instanceof Error &&
+          err.name === 'ReaderError' &&
+          (err as { code?: string }).code === 'invalid_url'
+      );
+    }
+  });
 });

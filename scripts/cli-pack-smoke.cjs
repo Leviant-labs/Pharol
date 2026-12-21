@@ -274,16 +274,23 @@ async function main() {
     await runMcpSmoke(cliBin, cliEnv);
 
     log('checking installed impit native binary');
-    const requireFromInstall = createRequire(path.join(installDir, 'package.json'));
-    const impitModule = requireFromInstall('impit');
-    const Impit = impitModule.Impit || impitModule.default || impitModule;
-    assert.equal(typeof Impit, 'function', 'impit must export the Impit constructor');
-    const client = new Impit({ browser: 'chrome142', timeout: 1000 });
-    assert.ok(client, 'new Impit({ browser: "chrome142", timeout: 1000 }) must succeed');
+    const impitProbe = [
+      'const { createRequire } = require("node:module");',
+      'const assert = require("node:assert/strict");',
+      'const req = createRequire(process.argv[1]);',
+      'const impitModule = req("impit");',
+      'const Impit = impitModule.Impit || impitModule.default || impitModule;',
+      'assert.equal(typeof Impit, "function", "impit must export the Impit constructor");',
+      'const client = new Impit({ browser: "chrome142", timeout: 1000 });',
+      'assert.ok(client, "new Impit({ browser: \\"chrome142\\", timeout: 1000 }) must succeed");',
+    ].join(' ');
+    execFileSync(process.execPath, ['-e', impitProbe, path.join(installDir, 'package.json')], {
+      stdio: 'inherit',
+    });
 
     log('all smoke checks passed');
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 

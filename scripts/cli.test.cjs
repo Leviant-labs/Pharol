@@ -18,16 +18,20 @@ test.after(() => {
 });
 
 function runWithEnv(extraEnv, ...args) {
+  const env = {
+    ...process.env,
+    TAVILY_API_KEY: 'fake-fixture-key',
+    FIRECRAWL_API_KEY: 'fake-firecrawl-key',
+    PHAROL_WEB_TRANSPORT: 'fetch',
+    PHAROL_DATA_DIR: tempDir,
+    PHAROL_CONFIG_PATH: configPath,
+    ...extraEnv,
+  };
+  for (const [k, v] of Object.entries(extraEnv)) {
+    if (v === undefined) delete env[k];
+  }
   return execute(process.execPath, ['--require', fixture, cli, ...args], {
-    env: {
-      ...process.env,
-      TAVILY_API_KEY: 'fake-fixture-key',
-      FIRECRAWL_API_KEY: 'fake-firecrawl-key',
-      PHAROL_WEB_TRANSPORT: 'fetch',
-      PHAROL_DATA_DIR: tempDir,
-      PHAROL_CONFIG_PATH: configPath,
-      ...extraEnv,
-    },
+    env,
     timeout: 30_000,
   });
 }
@@ -36,16 +40,122 @@ function run(...args) {
   return runWithEnv({}, ...args);
 }
 
-test('CLI help describes search, config, and machine-readable output', async () => {
+test('CLI help describes search, read, paper, keys, config, mcp, and machine-readable output', async () => {
   const { stdout, stderr } = await run('--help');
   assert.match(stdout, /pharol search/);
   assert.match(stdout, /pharol read/);
+  assert.match(stdout, /pharol paper/);
+  assert.match(stdout, /pharol keys/);
   assert.match(stdout, /pharol config/);
+  assert.match(stdout, /pharol mcp/);
   assert.match(stdout, /--fusion/);
   assert.match(stdout, /--no-ai/);
   assert.match(stdout, /--json/);
   assert.doesNotMatch(stdout, /--engines bing/);
   assert.equal(stderr, '');
+});
+
+test('CLI --version prints packages/cli version cleanly', async () => {
+  const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../packages/cli/package.json'), 'utf8'));
+  const { stdout, stderr } = await run('--version');
+  assert.equal(stdout.trim(), pkg.version);
+  assert.equal(stderr, '');
+});
+
+test('CLI keys set/list/remove/clear share vault state without exposing secrets', async () => {
+  const secretValue = 'secret-vault-key-123456';
+  await new Promise((resolve, reject) => {
+    const { spawn } = require('node:child_process');
+    const child = spawn(process.execPath, ['--require', fixture, cli, 'keys', 'set', 'tavily', '--stdin', '--json'], {
+      env: {
+        ...process.env,
+        TAVILY_API_KEY: '',
+        PHAROL_WEB_TRANSPORT: 'fetch',
+        PHAROL_DATA_DIR: tempDir,
+        PHAROL_CONFIG_PATH: configPath,
+      },
+    });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('close', (code) => {
+      if (code !== 0) reject(new Error(`keys set failed (${code}): ${err}`));
+      else {
+        assert.doesNotMatch(out, new RegExp(secretValue));
+        assert.equal(JSON.parse(out).configured, true);
+        resolve();
+      }
+    });
+    child.stdin.write(`${secretValue}\n`);
+    child.stdin.end();
+  });
+
+  const listed = JSON.parse((await runWithEnv({ TAVILY_API_KEY: undefined }, 'keys', 'list', '--json')).stdout);
+  assert.equal(listed.configured.tavilyApiKey, true);
+  assert.equal(listed.sources.tavilyApiKey, 'vault');
+  assert.doesNotMatch(JSON.stringify(listed), new RegExp(secretValue));
+
+  const suppressed = JSON.parse((await runWithEnv({ TAVILY_API_KEY: '' }, 'keys', 'list', '--json')).stdout);
+  assert.equal(suppressed.configured.tavilyApiKey, false);
+  assert.equal(suppressed.sources.tavilyApiKey, 'none');
+
+  await run('keys', 'remove', 'tavily');
+  const afterRemove = JSON.parse((await runWithEnv({ TAVILY_API_KEY: undefined }, 'keys', 'list', '--json')).stdout);
+  assert.equal(afterRemove.configured.tavilyApiKey, false);
+
+  await run('keys', 'clear');
+});
+
+test('CLI strictly rejects unknown --engines and malformed --profile JSON files', async () => {
+  await assert.rejects(run('search', '--engines', 'definitely-not-an-engine', 'fixture'), (error) => {
+    assert.equal(error.code, 2);
+    assert.match(error.stderr, /unknown engine ID/);
+    return true;
+  });
+
+  const badProfilePath = path.join(tempDir, 'malformed-profile.json');
+  fs.writeFileSync(badProfilePath, '{ not valid json');
+  await assert.rejects(run('search', '--profile', badProfilePath, 'fixture'), (error) => {
+    assert.equal(error.code, 1);
+    assert.match(error.stderr, /search failed/);
+    return true;
+  });
+});
+
+test('CLI mcp speaks stdio NDJSON with exactly 4 tools and ignores notifications', async () => {
+  const { spawn } = require('node:child_process');
+  const stdoutLines = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--require', fixture, cli, 'mcp'], {
+      env: {
+        ...process.env,
+        PHAROL_WEB_TRANSPORT: 'fetch',
+        PHAROL_DATA_DIR: tempDir,
+        PHAROL_CONFIG_PATH: configPath,
+      },
+    });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('close', (code) => {
+      if (code !== 0) reject(new Error(`mcp exited ${code}: ${err}`));
+      else resolve(out.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)));
+    });
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } })}\n`);
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' })}\n`);
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'pharol_config', arguments: { action: 'show' } } })}\n`);
+    child.stdin.end();
+  });
+
+  assert.equal(stdoutLines.length, 3);
+  assert.deepEqual(
+    stdoutLines[1].result.tools.map((t) => t.name),
+    ['pharol_search', 'pharol_read', 'pharol_paper', 'pharol_config']
+  );
+  assert.equal(stdoutLines[2].id, 3);
+  assert.match(stdoutLines[2].result.content[0].text, /"fusion"/);
 });
 
 test('CLI usage errors write only to stderr and exit 2', async () => {

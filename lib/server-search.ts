@@ -67,6 +67,7 @@ import {
   SearchPolicyOverrides,
   SearchRegion,
   SearchResult,
+  NewsAccessFilter,
   KnowledgeBox,
   ConceptOverview,
   IntentSectionStrip,
@@ -203,6 +204,8 @@ export interface RunMetasearchOptions extends ProviderContext {
   acceptLanguage?: string;
   includeConceptOverview?: boolean;
   ignoreBangRouting?: boolean;
+  newsTopic?: 'TOP' | 'TECHNOLOGY' | 'SCIENCE' | 'BUSINESS';
+  newsAccess?: NewsAccessFilter;
   policyOverrides?: SearchPolicyOverrides;
   onBatch?: (partial: SearchResponse) => void;
 }
@@ -211,7 +214,6 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
   const startTime = Date.now();
   const rawQuery = options.rawQuery.trim();
   const page = Math.max(1, Math.min(10, options.page || 1));
-  const timeRange: TimeRange = options.timeRange || 'all';
   const providers = resolveProviderConfig(options);
   const {
     context7ApiKey: c7Key,
@@ -222,6 +224,35 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
   } = providers;
 
   if (!rawQuery) {
+    if (options.category === 'news') {
+      const newsResp = await searchNews({
+        query: undefined,
+        topic: options.newsTopic || 'TOP',
+        access: options.newsAccess || 'free',
+        region: options.region || 'auto',
+        timeRange: options.timeRange && options.timeRange !== 'all' ? options.timeRange : undefined,
+        acceptLanguage: options.acceptLanguage,
+        policyOverrides: options.policyOverrides,
+        userConfig: options.userConfig,
+        providerDefaults: options.providerDefaults,
+      });
+      const newsResponse: SearchResponse = {
+        query: '',
+        parsedQuery: parseSearchSyntax(''),
+        category: 'news',
+        results: newsResp.items,
+        totalResults: newsResp.items.length,
+        timeTakenMs: Date.now() - startTime,
+        relatedTopics: newsResp.clusters.slice(0, 6).map((c) => c.topic),
+        enginesUsed: newsResp.sourcesUsed,
+        page,
+        hasMore: false,
+        cacheHit: false,
+        engineHealth: newsResp.engineHealth ?? [],
+      };
+      options.onBatch?.(newsResponse);
+      return newsResponse;
+    }
     return {
       query: '',
       parsedQuery: parseSearchSyntax(''),
@@ -237,6 +268,9 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
   }
 
   const parsedQuery = parseSearchSyntax(rawQuery);
+  const timeRange: TimeRange =
+    parsedQuery.timeRange ??
+    (options.timeRange && options.timeRange !== 'all' ? options.timeRange : 'all');
   parsedQuery.timeRange = timeRange;
 
   // Allow !bang shortcuts to steer category and/or targeted engines seamlessly
@@ -280,6 +314,17 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       ? allowedEngines.has(eng.toLowerCase())
       : activeProfileSets[scope].has(eng.toLowerCase());
 
+  const hasNewsOperators =
+    Boolean(parsedQuery.bang) ||
+    Boolean(parsedQuery.timeRange && parsedQuery.timeRange !== 'all') ||
+    Boolean(parsedQuery.regionOverride) ||
+    Boolean(parsedQuery.newsAccess) ||
+    Boolean(parsedQuery.newsTopic);
+  const effectiveNewsQuery = parsedQuery.cleanQuery
+    ? parsedQuery.cleanQuery
+    : hasNewsOperators
+    ? undefined
+    : rawQuery;
   const cleanQ = parsedQuery.cleanQuery || rawQuery;
   const effectiveQuery = parsedQuery.site ? `${cleanQ} site:${parsedQuery.site}` : cleanQ;
   const searchIntent = detectSearchIntent(cleanQ);
@@ -302,6 +347,8 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       profile,
       enginesParam: options.enginesParam || '',
       bangEngines: bangEngines || [],
+      newsTopic: parsedQuery.newsTopic ?? options.newsTopic ?? '',
+      newsAccess: parsedQuery.newsAccess ?? options.newsAccess ?? '',
     })
   );
 
@@ -358,8 +405,12 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
   // Delegate full `news` category runs directly to `searchNews` (`lib/news-service.ts`)
   if (effectiveCategory === 'news') {
     const newsResp = await searchNews({
-      query: cleanQ || rawQuery,
+      query: effectiveNewsQuery,
+      topic: parsedQuery.newsTopic ?? options.newsTopic ?? 'TOP',
+      access: parsedQuery.newsAccess ?? options.newsAccess ?? 'free',
       region: parsedQuery.regionOverride || options.region || 'auto',
+      timeRange: timeRange !== 'all' ? timeRange : undefined,
+      parsedQuery,
       acceptLanguage: options.acceptLanguage,
       policyOverrides: profileOverrides,
       userConfig: options.userConfig,

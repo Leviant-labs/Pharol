@@ -85,11 +85,15 @@ const BANG_ALIASES: Record<string, string> = {
 /**
  * Parses user search query for advanced syntax operators:
  * - !bang shortcuts (!gh, !so, !arxiv, !paper, !news, !img, !vid, !wiki)
+ * - from:today|day|24h|week|7d|month|30d|year|365d|all
+ * - in:portugal (alias for region:/lang:)
+ * - access:free|open-wire|all (news vertical)
+ * - topic:top|technology|tech|science|business (news vertical)
  * - site:example.com
  * - filetype:pdf / ext:pdf
  * - intitle:"term" or intitle:term
- * - exact phrases: "quoted words"
- * - exclusions: -term or -"exclude phrase"
+ * - exact phrases: "quoted words" (protected from operator parsing)
+ * - exclusions: -term
  */
 export function parseSearchSyntax(rawQuery: string): ParsedQuery {
   let text = rawQuery.trim();
@@ -99,6 +103,10 @@ export function parseSearchSyntax(rawQuery: string): ParsedQuery {
   let filetype: string | undefined;
   let inTitle: string | undefined;
   let bang: BangDefinition | undefined;
+  let timeRange: TimeRange | undefined;
+  let regionOverride: SearchRegion | undefined;
+  let newsAccess: NewsAccessFilter | undefined;
+  let newsTopic: 'TOP' | 'TECHNOLOGY' | 'SCIENCE' | 'BUSINESS' | undefined;
 
   const REGION_SYNTAX_MAP: Record<string, SearchRegion> = {
     auto: 'auto',
@@ -108,81 +116,150 @@ export function parseSearchSyntax(rawQuery: string): ParsedQuery {
     portugal: 'pt-PT',
     br: 'pt-BR',
     'pt-br': 'pt-BR',
+    brazil: 'pt-BR',
     brasil: 'pt-BR',
     us: 'en-US',
+    usa: 'en-US',
+    'united-states': 'en-US',
     'en-us': 'en-US',
     uk: 'en-GB',
     gb: 'en-GB',
+    england: 'en-GB',
+    britain: 'en-GB',
+    'united-kingdom': 'en-GB',
     'en-gb': 'en-GB',
     es: 'es-ES',
+    spain: 'es-ES',
+    espana: 'es-ES',
+    'españa': 'es-ES',
     'es-es': 'es-ES',
     fr: 'fr-FR',
+    france: 'fr-FR',
     'fr-fr': 'fr-FR',
     de: 'de-DE',
+    germany: 'de-DE',
+    deutschland: 'de-DE',
     'de-de': 'de-DE',
   };
 
-  let regionOverride: SearchRegion | undefined;
+  const FROM_TIME_MAP: Record<string, TimeRange> = {
+    today: 'day',
+    day: 'day',
+    '24h': 'day',
+    week: 'week',
+    '7d': 'week',
+    month: 'month',
+    '30d': 'month',
+    year: 'year',
+    '365d': 'year',
+    all: 'all',
+  };
 
-  const bangMatch = text.match(/(?:^|\s)(![a-zA-Z0-9]+)(?=\s|$)/i);
-  if (bangMatch) {
-    const rawToken = bangMatch[1].toLowerCase();
-    const regionBangKey = rawToken.slice(1);
-    if (REGION_SYNTAX_MAP[regionBangKey] && !BANG_SHORTCUTS.some((b) => b.bang === rawToken)) {
-      regionOverride = REGION_SYNTAX_MAP[regionBangKey];
-      text = text.replace(bangMatch[0], ' ');
-    } else {
-      const canonical = BANG_ALIASES[rawToken] || rawToken;
-      const found = BANG_SHORTCUTS.find((b) => b.bang === canonical);
-      if (found) {
-        bang = found;
-        text = text.replace(bangMatch[0], ' ');
-      }
-    }
-  }
+  const TOPIC_MAP: Record<string, 'TOP' | 'TECHNOLOGY' | 'SCIENCE' | 'BUSINESS'> = {
+    top: 'TOP',
+    technology: 'TECHNOLOGY',
+    tech: 'TECHNOLOGY',
+    science: 'SCIENCE',
+    business: 'BUSINESS',
+  };
 
-  const regionSyntaxMatch = text.match(/\b(?:lang|region):([a-zA-Z-]+)\b/i);
-  if (regionSyntaxMatch) {
-    const candidate = REGION_SYNTAX_MAP[regionSyntaxMatch[1].toLowerCase()];
-    if (candidate) {
-      regionOverride = candidate;
-      text = text.replace(regionSyntaxMatch[0], ' ');
-    }
-  }
+  const ACCESS_MAP: Record<string, NewsAccessFilter> = {
+    free: 'free',
+    'open-wire': 'open-wire',
+    all: 'all',
+  };
 
-  const siteMatch = text.match(/\bsite:([^\s]+)/i);
-  if (siteMatch) {
-    site = siteMatch[1].toLowerCase().replace(/^https?:\/\//, '').replace(/\/$/, '');
-    text = text.replace(siteMatch[0], '');
-  }
+  // Step 1: Extract intitle:"quoted" / intitle:term first so quoted title tokens aren't eaten
+  text = text.replace(/(?:^|\s)intitle:(?:"([^"]+)"|([^\s]+))(?=\s|$)/gi, (_full, qVal, bareVal) => {
+    const val = (qVal || bareVal || '').trim();
+    if (val) inTitle = val;
+    return ' ';
+  });
 
-  const filetypeMatch = text.match(/\b(?:filetype|ext):([a-zA-Z0-9]+)/i);
-  if (filetypeMatch) {
-    filetype = filetypeMatch[1].toLowerCase();
-    text = text.replace(filetypeMatch[0], '');
-  }
-
-  const intitleMatch = text.match(/\bintitle:(?:"([^"]+)"|([^\s]+))/i);
-  if (intitleMatch) {
-    inTitle = intitleMatch[1] || intitleMatch[2];
-    text = text.replace(intitleMatch[0], '');
-  }
-
+  // Step 2: Extract quoted exact phrases BEFORE scanning operators so "from:today" stays literal
   const phraseMatches = text.matchAll(/"([^"]+)"/g);
   for (const m of phraseMatches) {
     if (m[1].trim()) {
       exactPhrases.push(m[1].trim());
     }
   }
-  text = text.replace(/"[^"]+"/g, '');
+  text = text.replace(/"[^"]+"/g, ' ');
 
-  const excludeMatches = text.matchAll(/(?:^|\s)-([a-zA-Z0-9_\-]+)/g);
-  for (const m of excludeMatches) {
-    if (m[1]) {
-      excludedTerms.push(m[1].toLowerCase());
+  // Step 3: Loop-strip !bangs (category bangs and region bangs) on strict whitespace boundaries
+  const bangRegex = /(?:^|\s)(![a-zA-Z0-9]+)(?=\s|$)/gi;
+  text = text.replace(bangRegex, (full, rawToken: string) => {
+    const lower = rawToken.toLowerCase();
+    const regionBangKey = lower.slice(1);
+    if (Object.hasOwn(REGION_SYNTAX_MAP, regionBangKey) && !BANG_SHORTCUTS.some((b) => b.bang === lower)) {
+      regionOverride = REGION_SYNTAX_MAP[regionBangKey];
+      return ' ';
     }
-  }
-  text = text.replace(/(?:^|\s)-[a-zA-Z0-9_\-]+/g, '');
+    const canonical = BANG_ALIASES[lower] || lower;
+    const found = BANG_SHORTCUTS.find((b) => b.bang === canonical);
+    if (found) {
+      bang = found;
+      return ' ';
+    }
+    return full;
+  });
+
+  // Step 4: Loop-strip in:/region:/lang: only when allowlisted (last valid wins)
+  text = text.replace(/(?:^|\s)(?:in|region|lang):([a-zA-Z\u00C0-\u017F-]+)(?=\s|$)/gi, (full, rawVal: string) => {
+    const key = rawVal.toLowerCase();
+    if (Object.hasOwn(REGION_SYNTAX_MAP, key)) {
+      regionOverride = REGION_SYNTAX_MAP[key];
+      return ' ';
+    }
+    return full;
+  });
+
+  // Step 5: Loop-strip from:<window> only when allowlisted (last valid wins)
+  text = text.replace(/(?:^|\s)from:([a-zA-Z0-9-]+)(?=\s|$)/gi, (full, rawVal: string) => {
+    const key = rawVal.toLowerCase();
+    if (Object.hasOwn(FROM_TIME_MAP, key)) {
+      timeRange = FROM_TIME_MAP[key];
+      return ' ';
+    }
+    return full;
+  });
+
+  // Step 6: Loop-strip access: and topic: BEFORE -exclude so access:open-wire never triggers -wire
+  text = text.replace(/(?:^|\s)access:([a-zA-Z-]+)(?=\s|$)/gi, (full, rawVal: string) => {
+    const key = rawVal.toLowerCase();
+    if (Object.hasOwn(ACCESS_MAP, key)) {
+      newsAccess = ACCESS_MAP[key];
+      return ' ';
+    }
+    return full;
+  });
+
+  text = text.replace(/(?:^|\s)topic:([a-zA-Z-]+)(?=\s|$)/gi, (full, rawVal: string) => {
+    const key = rawVal.toLowerCase();
+    if (Object.hasOwn(TOPIC_MAP, key)) {
+      newsTopic = TOPIC_MAP[key];
+      return ' ';
+    }
+    return full;
+  });
+
+  // Step 7: Strip site:, filetype:/ext:, and -exclude tokens
+  text = text.replace(/(?:^|\s)site:([^\s]+)(?=\s|$)/gi, (_full, rawVal: string) => {
+    site = rawVal.toLowerCase().replace(/^https?:\/\//, '').replace(/\/$/, '');
+    return ' ';
+  });
+
+  text = text.replace(/(?:^|\s)(?:filetype|ext):([a-zA-Z0-9]+)(?=\s|$)/gi, (_full, rawVal: string) => {
+    filetype = rawVal.toLowerCase();
+    return ' ';
+  });
+
+  const excludeRegex = /(?:^|\s)-([a-zA-Z0-9_\-]+)(?=\s|$)/g;
+  text = text.replace(excludeRegex, (_full, term: string) => {
+    if (term) {
+      excludedTerms.push(term.toLowerCase());
+    }
+    return ' ';
+  });
 
   const cleanQuery = text.replace(/\s+/g, ' ').trim();
 
@@ -193,9 +270,12 @@ export function parseSearchSyntax(rawQuery: string): ParsedQuery {
     filetype,
     exactPhrases,
     excludedTerms,
+    timeRange,
     inTitle,
     bang,
     regionOverride,
+    newsAccess,
+    newsTopic,
   };
 }
 

@@ -185,6 +185,8 @@ export interface ParsedQuery {
   inTitle?: string;
   bang?: BangDefinition;
   regionOverride?: SearchRegion;
+  newsAccess?: NewsAccessFilter;
+  newsTopic?: 'TOP' | 'TECHNOLOGY' | 'SCIENCE' | 'BUSINESS';
 }
 
 export interface SearchResponse {

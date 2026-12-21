@@ -217,11 +217,29 @@ export default function HomePage() {
 
       try {
         if (effectiveCategory === 'news') {
-          const newsQuery = parsed.cleanQuery || trimmed;
-          const endpoint =
-            parsed.bang && !parsed.cleanQuery
-              ? `/api/news?topic=TOP${regionParams}`
-              : `/api/news?q=${encodeURIComponent(newsQuery)}${regionParams}`;
+          const newsParams = new URLSearchParams();
+          const hasNewsInline = Boolean(
+            parsed.bang ||
+              parsed.timeRange ||
+              parsed.regionOverride ||
+              parsed.newsAccess ||
+              parsed.newsTopic
+          );
+          if (parsed.cleanQuery || !hasNewsInline) {
+            newsParams.set('q', parsed.cleanQuery || trimmed);
+          }
+          newsParams.set('topic', parsed.newsTopic || 'TOP');
+          if (parsed.newsAccess) {
+            newsParams.set('access', parsed.newsAccess);
+          }
+          const newsRegion = parsed.regionOverride || effectiveRegion;
+          newsParams.set('region', newsRegion);
+          const newsTimeRange = parsed.timeRange || effectiveTimeRange;
+          if (newsTimeRange && newsTimeRange !== 'all') {
+            newsParams.set('timeRange', newsTimeRange);
+          }
+          newsParams.set('lang', browserLang);
+          const endpoint = `/api/news?${newsParams.toString()}`;
           const res = await fetch(endpoint, { signal: controller.signal });
           if (res.ok && reqId === searchReqIdRef.current) {
             const data = await res.json();

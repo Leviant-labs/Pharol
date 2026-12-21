@@ -97,6 +97,8 @@ export function PrivacyModal({
   );
   const [mcpTestState, setMcpTestState] = useState<'idle' | 'testing' | 'ok' | 'error'>('idle');
   const [mcpTestMsg, setMcpTestMsg] = useState<string>('');
+  const [vaultActive, setVaultActive] = useState<boolean>(false);
+  const [keySources, setKeySources] = useState<Record<string, string>>({});
 
   const activeTab: ModalTab =
     tabOverride && tabOverride.forInitial === initialTab ? tabOverride.tab : initialTab;
@@ -178,6 +180,10 @@ export function PrivacyModal({
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active || !data?.configured) return;
+        setVaultActive(Boolean(data.vaultActive));
+        if (data.sources && typeof data.sources === 'object') {
+          setKeySources(data.sources as Record<string, string>);
+        }
         const meta =
           typeof data.usedBytes === 'number' && typeof data.maxBytes === 'number'
             ? { usedBytes: data.usedBytes, maxBytes: data.maxBytes }
@@ -350,8 +356,8 @@ export function PrivacyModal({
     {
       mcpServers: {
         pharol: {
-          type: 'http',
-          url: mcpUrl,
+          command: 'npx',
+          args: ['-y', '@leviant-labs/pharol-cli', 'mcp'],
         },
       },
     },
@@ -565,6 +571,8 @@ export function PrivacyModal({
               cookieBytes={providerCookieBytes}
               liveCooldowns={liveCooldowns}
               envKeysActive={capabilities?.envKeysActive}
+              vaultActive={vaultActive}
+              keySources={keySources}
               onKeysUpdated={onProviderKeysUpdated}
             />
           ) : activeTab === 'engines' ? (

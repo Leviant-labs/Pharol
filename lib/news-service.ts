@@ -18,6 +18,7 @@ import {
   extractDomain,
   extractTopicClusters,
   filterNewsByAccess,
+  filterResultsBySyntax,
   cleanMarkdownSnippet,
   fuseAndRankResults,
   resolveLogicalDomain,
@@ -31,9 +32,11 @@ import { validateFeedUrl } from './search/url-utils';
 import type {
   EngineHealth,
   NewsAccessFilter,
+  ParsedQuery,
   SearchPolicyOverrides,
   SearchRegion,
   SearchResult,
+  TimeRange,
 } from './search-types';
 
 const BROWSER_UA =
@@ -660,6 +663,8 @@ export interface NewsOptions extends ProviderContext {
   topic?: string | null;
   access?: NewsAccessFilter;
   region?: SearchRegion;
+  timeRange?: TimeRange;
+  parsedQuery?: ParsedQuery;
   acceptLanguage?: string;
   policyOverrides?: SearchPolicyOverrides;
 }
@@ -679,6 +684,7 @@ export async function searchNews(options: NewsOptions = {}): Promise<NewsRespons
   const q = options.query?.trim();
   const topic = options.topic?.trim() || 'TOP';
   const accessParam = options.access || 'all';
+  const timeRange: TimeRange = options.timeRange || options.parsedQuery?.timeRange || 'all';
   const langParam = options.acceptLanguage;
 
   // Explicit non-'auto' request overrides profile.news.region; incoming 'auto'/omitted yields to explicit profile.news.region
@@ -700,7 +706,18 @@ export async function searchNews(options: NewsOptions = {}): Promise<NewsRespons
     Boolean(q || profile.news.runOnEmptyQuery) &&
     Boolean(newsAiPool && newsAiPool.slots > 0);
 
-  const twoDaysAgoIso = new Date(Date.now() - 48 * 3600_000).toISOString().slice(0, 10);
+  const lookbackHours =
+    timeRange === 'day'
+      ? 24
+      : timeRange === 'week'
+      ? 168
+      : timeRange === 'month'
+      ? 720
+      : timeRange === 'year'
+      ? 8760
+      : 48;
+  const startDateIso = new Date(Date.now() - lookbackHours * 3600_000).toISOString().slice(0, 10);
+  const aiTimeRange: TimeRange = timeRange !== 'all' ? timeRange : 'week';
 
   try {
     const [gnewsRes, ddgRes, bingRes, rssRes, topicJsonRes, customRes, substackRes, aiRes] =
@@ -732,11 +749,11 @@ export async function searchNews(options: NewsOptions = {}): Promise<NewsRespons
               effectiveQuery,
               {
                 category: 'news',
-                timeRange: 'week',
+                timeRange: aiTimeRange,
                 region: regionProfile.code,
                 page: 1,
                 exaCategory: 'news',
-                startPublishedDate: twoDaysAgoIso,
+                startPublishedDate: startDateIso,
                 domainType: 'news',
               },
               NEWS_AI_ADAPTERS,
@@ -826,7 +843,29 @@ export async function searchNews(options: NewsOptions = {}): Promise<NewsRespons
           )
         : [];
     const ranked = [...rankedGeneral, ...rankedFallback];
-    const filtered = filterNewsByAccess(ranked, accessParam);
+    const hasSyntaxFilters = Boolean(
+      options.parsedQuery &&
+        (options.parsedQuery.site ||
+          options.parsedQuery.filetype ||
+          options.parsedQuery.inTitle ||
+          options.parsedQuery.exactPhrases.length > 0 ||
+          options.parsedQuery.excludedTerms.length > 0)
+    );
+    const syntaxFiltered =
+      timeRange !== 'all' || hasSyntaxFilters
+        ? filterResultsBySyntax(
+            ranked,
+            options.parsedQuery ?? {
+              raw: q || '',
+              cleanQuery: q || '',
+              exactPhrases: [],
+              excludedTerms: [],
+              timeRange,
+            },
+            timeRange
+          )
+        : ranked;
+    const filtered = filterNewsByAccess(syntaxFiltered, accessParam);
     const clusters = extractTopicClusters(filtered);
 
     return {

@@ -127,7 +127,7 @@ const DIRECT_WIRE_IDS = new Set([
   'publico',
 ]);
 
-function isValidEngineOrWireId(id: string): boolean {
+export function isValidEngineOrWireId(id: string): boolean {
   const lower = id.trim().toLowerCase();
   return isKnownProviderId(lower) || DIRECT_WIRE_IDS.has(lower);
 }
@@ -899,7 +899,7 @@ export function parsePolicyOverridesFromParams(
 
   const profileRaw = params.get('profile')?.trim().toLowerCase();
   if (profileRaw) {
-    if (!(profileRaw in PROFILE_PRESETS)) {
+    if (!Object.hasOwn(PROFILE_PRESETS, profileRaw)) {
       return {
         error: `Unknown profile preset "${profileRaw}". Expected one of: balanced, zero-ai, max-recall`,
       };
@@ -986,7 +986,7 @@ export function parsePolicyOverridesFromArgs(
 
   if (args.profile !== undefined) {
     const val = typeof args.profile === 'string' ? args.profile.trim().toLowerCase() : '';
-    if (!(val in PROFILE_PRESETS)) {
+    if (!Object.hasOwn(PROFILE_PRESETS, val)) {
       return { error: 'Invalid params: profile must be one of balanced, zero-ai, max-recall' };
     }
     overrides.profile = val;

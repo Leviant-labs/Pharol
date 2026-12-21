@@ -227,29 +227,32 @@ provider's actual key. The deployment operator must be trusted with provider key
 External MCP clients can use explicit `x-pharol-*-key` headers (see
 `lib/user-provider-headers.ts`). They do not inherit another browser's cookies.
 
-### Standalone CLI
+### Standalone CLI & Compact 4-Tool MCP
 
-From a source checkout after `npm ci`, build and install the local npm tarball:
+From a source checkout after `npm ci`, build and install the local npm tarball (published as `@leviant-labs/pharol-cli` under `AGPL-3.0-or-later`):
 
 ```bash
 npm run pack:cli
-npm install -g ./leviant-labs-pharol-cli-0.1.1.tgz
-pharol search --json --engines duckduckgo,marginalia "public transport in Lisbon"
+npm install -g ./leviant-labs-pharol-cli-0.2.0.tgz
+pharol --version
+pharol search --json "!news from:today in:portugal"
 pharol search --json --fusion rrf --no-ai "sqlite wal mode"
-pharol read --json https://en.wikipedia.org/wiki/Lisbon
+pharol read --format markdown https://en.wikipedia.org/wiki/Lisbon
+pharol paper search --sources fast "retrieval augmented generation"
+pharol keys list
 pharol config show
 pharol config set fusion.method consensus
+pharol mcp   # stdio NDJSON MCP server exposing 4 tools
 ```
 
 The CLI requires Node 20.18.1+ and uses `impit` (keep npm optional dependencies enabled),
-but does not install Next.js or React or need a web server. It reads optional provider
-keys from the environment and manages `~/.pharol/config.json` via
-`pharol config {show,set,edit,export,import,reset}` alongside per-search flags
-(`--fusion`, `--strategy`, `--tier1`, `--no-ai`, `--profile`). `read` uses the
-same service as the web reading preview and may send the URL to third-party
-extraction providers, so use public URLs only. Run `pharol --help` for usage and
-`npm run test:cli` for subprocess tests. The package ships search, reading previews,
-and profile management, not a standalone MCP server.
+without installing Next.js or React or needing a running web server.
+
+- **Shared encrypted credential vault:** On local/self-hosted installs (`PHAROL_CREDENTIAL_STORE_MODE=auto|local|cookie-only`), API keys saved via **Settings → Keys & Quotas** or `pharol keys set <provider> [--stdin]` are encrypted with AES-256-GCM in `~/.pharol/credentials.enc` (honoring `PHAROL_DATA_DIR`) and shared across Web UI, CLI, local stdio MCP (`pharol mcp`), and local HTTP `/api/mcp`. Hosted/proxied deployments fail closed to isolated per-browser `HttpOnly` cookies.
+- **4-tool MCP surface (`pharol_search`, `pharol_read`, `pharol_paper`, `pharol_config`):** Exposed identically over both `pharol mcp` (stdio, recommended) and `/api/mcp` (HTTP JSON-RPC). Mutating `pharol_config` actions (`set`, `reset`) are restricted to stdio or verified same-origin loopback HTTP.
+- **AI client plugin & skill bundle:** Ready-to-install bundle in `packages/plugin/` (`plugin.json`, `mcp_config.json`, `skills/pharol/SKILL.md`, `references/operators-and-engines.md`, `rules/AGENTS.md`).
+- **License:** Pharol is distributed under **AGPL-3.0-or-later** (see root [LICENSE](./LICENSE) and [third_party/searxng/NOTICE.md](./third_party/searxng/NOTICE.md)) because it includes a SearXNG-derived DuckDuckGo adapter.
+- Run `npm run test:cli` for subprocess tests and `npm run smoke:cli` to pack, install, and smoke-test the tarball (including `impit` and the stdio MCP handshake).
 
 ### Calling the engine from Node
 

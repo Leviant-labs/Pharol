@@ -256,6 +256,39 @@ test('parseSearchSyntax extracts !bang shortcuts and removes token from cleanQue
   assert.equal(arxiv.bang?.bang, '!arxiv');
   assert.equal(arxiv.bang?.category, 'science');
   assert.equal(arxiv.cleanQuery, 'sparse transformers');
+
+  const newsInline = parseSearchSyntax('!news from:today in:portugal access:open-wire topic:tech lisbon');
+  assert.equal(newsInline.bang?.bang, '!news');
+  assert.equal(newsInline.timeRange, 'day');
+  assert.equal(newsInline.regionOverride, 'pt-PT');
+  assert.equal(newsInline.newsAccess, 'open-wire');
+  assert.equal(newsInline.newsTopic, 'TECHNOLOGY');
+  assert.deepEqual(newsInline.excludedTerms, []);
+  assert.equal(newsInline.cleanQuery, 'lisbon');
+
+  const headlinesOnly = parseSearchSyntax('!news from:today in:portugal');
+  assert.equal(headlinesOnly.bang?.bang, '!news');
+  assert.equal(headlinesOnly.timeRange, 'day');
+  assert.equal(headlinesOnly.regionOverride, 'pt-PT');
+  assert.equal(headlinesOnly.cleanQuery, '');
+
+  const quotedLiteral = parseSearchSyntax('"from:today in:portugal" rust from:week');
+  assert.deepEqual(quotedLiteral.exactPhrases, ['from:today in:portugal']);
+  assert.equal(quotedLiteral.timeRange, 'week');
+  assert.equal(quotedLiteral.regionOverride, undefined);
+  assert.equal(quotedLiteral.cleanQuery, 'rust');
+
+  const unknownKept = parseSearchSyntax('from:banana in:narnia access:magic topic:astrology');
+  assert.equal(unknownKept.timeRange, undefined);
+  assert.equal(unknownKept.regionOverride, undefined);
+  assert.equal(unknownKept.newsAccess, undefined);
+  assert.equal(unknownKept.newsTopic, undefined);
+  assert.equal(unknownKept.cleanQuery, 'from:banana in:narnia access:magic topic:astrology');
+
+  const duplicateLastWins = parseSearchSyntax('from:day from:month in:spain in:germany ai');
+  assert.equal(duplicateLastWins.timeRange, 'month');
+  assert.equal(duplicateLastWins.regionOverride, 'de-DE');
+  assert.equal(duplicateLastWins.cleanQuery, 'ai');
 });
 
 test('filterResultsBySyntax enforces exactPhrases, inTitle, and timeRange', () => {
