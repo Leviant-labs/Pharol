@@ -11,11 +11,17 @@ const cookieOptions = {
   path: '/', maxAge: CREDENTIAL_TTL_SECONDS,
 };
 
+const MAX_COOKIE_JSON_BYTES = 2500;
+
 export async function GET(req: NextRequest) {
   if (!sameOrigin(req)) return NextResponse.json({ error: 'Same-origin request required' }, { status: 403, headers });
+  const config = openProviders(req.cookies.get(PROVIDER_COOKIE)?.value);
   return NextResponse.json({
-    configured: providerStatus(openProviders(req.cookies.get(PROVIDER_COOKIE)?.value)),
-    storageAvailable: Boolean(credentialKey()), expiresInHours: 8,
+    configured: providerStatus(config),
+    usedBytes: Buffer.byteLength(JSON.stringify(config)),
+    maxBytes: MAX_COOKIE_JSON_BYTES,
+    storageAvailable: Boolean(credentialKey()),
+    expiresInHours: 8,
   }, { headers });
 }
 
@@ -43,7 +49,11 @@ export async function PATCH(req: NextRequest) {
     try { patch = JSON.parse(raw); }
     catch { return NextResponse.json({ error: 'Settings body must be valid JSON' }, { status: 400, headers }); }
     const config = patchProviders(openProviders(req.cookies.get(PROVIDER_COOKIE)?.value), patch);
-    const response = NextResponse.json({ configured: providerStatus(config) }, { headers });
+    const response = NextResponse.json({
+      configured: providerStatus(config),
+      usedBytes: Buffer.byteLength(JSON.stringify(config)),
+      maxBytes: MAX_COOKIE_JSON_BYTES,
+    }, { headers });
     response.cookies.set(PROVIDER_COOKIE, sealProviders(config), cookieOptions);
     return response;
   } catch (error) {
@@ -54,7 +64,11 @@ export async function PATCH(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   if (!sameOrigin(req, true)) return NextResponse.json({ error: 'Same-origin request required' }, { status: 403, headers });
-  const response = NextResponse.json({ configured: providerStatus({}) }, { headers });
+  const response = NextResponse.json({
+    configured: providerStatus({}),
+    usedBytes: Buffer.byteLength(JSON.stringify({})),
+    maxBytes: MAX_COOKIE_JSON_BYTES,
+  }, { headers });
   response.cookies.set(PROVIDER_COOKIE, '', { ...cookieOptions, maxAge: 0 });
   return response;
 }

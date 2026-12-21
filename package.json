@@ -6,12 +6,12 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "build:cli": "node scripts/stage-cli.cjs && npm --prefix packages/cli run build",
+    "build:cli": "node scripts/stage-cli.cjs && tsc -p packages/cli/tsconfig.build.json",
     "pack:cli": "npm run build:cli && npm pack ./packages/cli",
-    "test:cli": "npm run build:cli && node --test scripts/cli.test.cjs",
+    "test:cli": "node scripts/stage-cli.cjs && tsc -p packages/cli/tsconfig.build.json && node --test scripts/cli.test.cjs",
     "start": "next start",
     "lint": "eslint .",
-    "test": "node --import tsx --test lib/search-engine.test.ts lib/mcp-tools.test.ts lib/web-engines.test.ts lib/browser-transport.test.ts lib/provider-credentials.test.ts lib/provider-adapters.test.ts lib/paper-tools.test.ts",
+    "test": "node --import tsx --test lib/search-engine.test.ts lib/mcp-tools.test.ts lib/web-engines.test.ts lib/browser-transport.test.ts lib/provider-credentials.test.ts lib/provider-adapters.test.ts lib/paper-tools.test.ts lib/search/opml.test.ts lib/search/profile.test.ts lib/search/runtime.test.ts lib/search/fusion.test.ts lib/providers/news/gnews-decoder.test.ts lib/reader-service.test.ts lib/news-service.test.ts lib/openalex.test.ts app/api/config/route.test.ts lib/local-storage.test.ts",
     "clean": "rm -rf .next"
   },
   "engines": {

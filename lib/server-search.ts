@@ -1,11 +1,23 @@
 import * as cheerio from 'cheerio';
-import { createHash } from 'node:crypto';
 import { resolveProviderConfig, type ProviderContext } from './provider-config';
 import { openAlexGet, mapOpenAlexWork, OpenAlexError } from './openalex';
+import { getProviderSpec } from './providers/manifest';
+import { exaAdapter } from './providers/ai/exa';
+import { firecrawlAdapter } from './providers/ai/firecrawl';
+import { jinaSearchAdapter } from './providers/ai/jina';
+import { keenableAdapter } from './providers/ai/keenable';
+import { parallelAdapter } from './providers/ai/parallel';
+import { tavilyAdapter } from './providers/ai/tavily';
+import { tinyfishAdapter } from './providers/ai/tinyfish';
+import { youAdapter } from './providers/ai/you';
+import { fetchGoogleNewsRss } from './providers/news/gnews-decoder';
+import type { AdapterExecutionContext, ProviderAdapter } from './providers/types';
+import { duckduckgoAdapter } from './providers/web/duckduckgo';
+import { grepAppAdapter } from './providers/web/grep-app';
+import { marginaliaAdapter } from './providers/web/marginalia';
 import {
   parseSearchSyntax,
   filterResultsBySyntax,
-  deduplicateAndRank,
   decodeHtmlEntities,
   getDisplayUrl,
   extractBingTargetUrl,
@@ -13,29 +25,46 @@ import {
   reconstructOpenAlexAbstract,
   cleanMarkdownSnippet,
   parseMcpJsonRpcPayload,
-  parseExaMcpTextResponse,
   parseContext7ResolveResponse,
   parseContext7DocsResponse,
   buildRepoWikiLinks,
   isDeepWikiErrorText,
   sanitizeTrustedBaseUrl,
+  detectQueryRegionHint,
   detectSearchIntent,
   normalizeConceptKeywords,
   extractWikidataAttributes,
+  fuseAndRankResults,
   resolveRegionProfile,
 } from './search-engine';
+import { loadSearchProfile } from './search/profile';
+import {
+  ARXIV_403_MS,
+  executeAiPoolSlot,
+  executeWithKeylessFirst,
+  QUOTA_429_MS,
+} from './search/runtime';
 import {
   buildSearchCacheKey,
+  computeCategoryKeyHash,
   getCachedSearchResponse,
-  isEngineCoolingDown,
-  recordEngineRateLimit,
-  recordEngineSuccess,
+  isCooldownActive,
+  recordCooldown,
+  recordSuccess,
   setCachedSearchResponse,
+  sha256Prefix12,
 } from './server-cache';
 import { evaluateInstantUtility } from './instant-tools';
-import { searchWebEngine, WebEngineError, WEB_ENGINES } from './web-engines';
 import {
+  buildUpstreamNewsQuery,
+  classifySportsNewsItem,
+  isSportsQuery,
+  searchNews,
+} from './news-service';
+import {
+  AiPoolConfig,
   SearchCategory,
+  SearchPolicyOverrides,
   SearchRegion,
   SearchResult,
   KnowledgeBox,
@@ -46,6 +75,20 @@ import {
   EngineHealth,
   TimeRange,
 } from './search-types';
+
+const ALL_MODULAR_ADAPTERS = new Map<string, ProviderAdapter>([
+  ['duckduckgo', duckduckgoAdapter],
+  ['marginalia', marginaliaAdapter],
+  ['grep-app', grepAppAdapter],
+  ['keenable', keenableAdapter],
+  ['tavily', tavilyAdapter],
+  ['parallel', parallelAdapter],
+  ['exa', exaAdapter],
+  ['tinyfish', tinyfishAdapter],
+  ['you', youAdapter],
+  ['firecrawl', firecrawlAdapter],
+  ['jina-search', jinaSearchAdapter],
+]);
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
@@ -150,66 +193,6 @@ async function callMcpSearchTool(
   return parseMcpJsonRpcPayload(raw);
 }
 
-async function callSessionMcpTool(
-  engineId: string,
-  endpoint: string,
-  toolName: string,
-  toolArgs: Record<string, unknown>,
-  timeoutMs: number,
-  existingSessionId?: string | null
-): Promise<{ text: string | null; sessionId: string | null }> {
-  let sessionId = existingSessionId || null;
-  if (!sessionId) {
-    const initRes = await fetchWithTimeout(
-      endpoint,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json, text/event-stream',
-        },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'initialize',
-          params: {
-            protocolVersion: '2024-11-05',
-            capabilities: {},
-            clientInfo: { name: 'pharol', version: '1.0' },
-          },
-        }),
-      },
-      Math.min(2500, timeoutMs)
-    );
-    checkQuotaResponse(engineId, initRes);
-    if (!initRes.ok) return { text: null, sessionId: null };
-    sessionId = initRes.headers.get('mcp-session-id');
-  }
-
-  const callRes = await fetchWithTimeout(
-    endpoint,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json, text/event-stream',
-        ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}),
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 2,
-        method: 'tools/call',
-        params: { name: toolName, arguments: toolArgs },
-      }),
-    },
-    timeoutMs
-  );
-  checkQuotaResponse(engineId, callRes);
-  if (!callRes.ok) return { text: null, sessionId };
-  const raw = await callRes.text();
-  return { text: parseMcpJsonRpcPayload(raw), sessionId };
-}
-
 export interface RunMetasearchOptions extends ProviderContext {
   rawQuery: string;
   category: SearchCategory;
@@ -220,6 +203,7 @@ export interface RunMetasearchOptions extends ProviderContext {
   acceptLanguage?: string;
   includeConceptOverview?: boolean;
   ignoreBangRouting?: boolean;
+  policyOverrides?: SearchPolicyOverrides;
   onBatch?: (partial: SearchResponse) => void;
 }
 
@@ -228,21 +212,13 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
   const rawQuery = options.rawQuery.trim();
   const page = Math.max(1, Math.min(10, options.page || 1));
   const timeRange: TimeRange = options.timeRange || 'all';
-  const hasUserOverrides = Object.keys(resolveProviderConfig({ userConfig: options.userConfig })).length > 0;
   const providers = resolveProviderConfig(options);
-  const providerScope = Object.keys(providers).length
-    ? createHash('sha256').update(JSON.stringify(providers)).digest('hex') : '';
   const {
-    tavilyApiKey: tavilyKey,
-    parallelApiKey: parallelKey,
-    keenableApiKey: keenableKey,
-    tinyfishApiKey: tinyfishKey,
-    exaApiKey: exaKey,
-    firecrawlApiKey: firecrawlKey,
     context7ApiKey: c7Key,
     semanticScholarApiKey: s2Key,
     coreApiKey: coreKey,
     githubToken: ghToken,
+    jinaApiKey: jinaKey,
   } = providers;
 
   if (!rawQuery) {
@@ -264,21 +240,45 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
   parsedQuery.timeRange = timeRange;
 
   // Allow !bang shortcuts to steer category and/or targeted engines seamlessly
-  const effectiveCategory: SearchCategory = !options.ignoreBangRouting && parsedQuery.bang?.category || options.category;
+  const effectiveCategory: SearchCategory =
+    (!options.ignoreBangRouting && parsedQuery.bang?.category) || options.category;
   const bangEngines = options.ignoreBangRouting ? undefined : parsedQuery.bang?.engines;
 
-  const allowedEngines = bangEngines
-    ? new Set(bangEngines.map((e) => e.toLowerCase()))
+  const explicitEnginesList = bangEngines
+    ? bangEngines.map((e) => e.toLowerCase())
     : options.enginesParam?.trim()
-    ? new Set(
-        options.enginesParam
-          .split(',')
-          .map((e) => e.trim().toLowerCase())
-          .filter(Boolean)
-      )
+    ? options.enginesParam
+        .split(',')
+        .map((e) => e.trim().toLowerCase())
+        .filter(Boolean)
     : null;
 
-  const isEngineEnabled = (eng: string) => !allowedEngines || allowedEngines.has(eng.toLowerCase());
+  const allowedEngines = explicitEnginesList ? new Set(explicitEnginesList) : null;
+
+  const profileOverrides: SearchPolicyOverrides | undefined =
+    options.policyOverrides || options.enginesParam
+      ? {
+          ...options.policyOverrides,
+          ...(!options.policyOverrides?.engines && explicitEnginesList
+            ? { engines: explicitEnginesList }
+            : {}),
+        }
+      : undefined;
+
+  const profile = await loadSearchProfile(profileOverrides, effectiveCategory);
+  const activeProfileSets: Record<SearchCategory, Set<string>> = {
+    all: new Set(profile.categories.all.activeEngines.map((e) => e.toLowerCase())),
+    code: new Set(profile.categories.code.activeEngines.map((e) => e.toLowerCase())),
+    science: new Set(profile.categories.science.activeEngines.map((e) => e.toLowerCase())),
+    news: new Set(profile.categories.news.activeEngines.map((e) => e.toLowerCase())),
+    images: new Set(profile.categories.images.activeEngines.map((e) => e.toLowerCase())),
+    videos: new Set(profile.categories.videos.activeEngines.map((e) => e.toLowerCase())),
+  };
+
+  const isEngineEnabled = (eng: string, scope: SearchCategory = effectiveCategory) =>
+    allowedEngines
+      ? allowedEngines.has(eng.toLowerCase())
+      : activeProfileSets[scope].has(eng.toLowerCase());
 
   const cleanQ = parsedQuery.cleanQuery || rawQuery;
   const effectiveQuery = parsedQuery.site ? `${cleanQ} site:${parsedQuery.site}` : cleanQ;
@@ -294,16 +294,58 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       ? evaluateInstantUtility(cleanQ)
       : null;
 
-  const cacheKey = buildSearchCacheKey({
+  const categoryStrategy =
+    profile.categories[effectiveCategory].aiPool?.strategy ?? 'keyless-first';
+  const categoryKeyHash = computeCategoryKeyHash(effectiveCategory, providers);
+  const effectiveProfileHash = sha256Prefix12(
+    JSON.stringify({
+      profile,
+      enginesParam: options.enginesParam || '',
+      bangEngines: bangEngines || [],
+    })
+  );
+
+  const keylessCacheKey = buildSearchCacheKey({
     query: rawQuery,
     category: effectiveCategory,
     region: regionProfile.code,
     timeRange,
     page,
-    engines: `${options.enginesParam || ''}|concept:${options.includeConceptOverview !== false}`,
-    providerScope,
+    includeConceptOverview: options.includeConceptOverview !== false,
+    effectiveProfileHash,
+    effectiveTier: 'keyless',
   });
-  const cached = !hasUserOverrides ? getCachedSearchResponse(cacheKey) : null;
+  const keyedCacheKey =
+    categoryKeyHash !== 'nokey'
+      ? buildSearchCacheKey({
+          query: rawQuery,
+          category: effectiveCategory,
+          region: regionProfile.code,
+          timeRange,
+          page,
+          includeConceptOverview: options.includeConceptOverview !== false,
+          effectiveProfileHash,
+          effectiveTier: `keyed:${categoryKeyHash}`,
+        })
+      : null;
+
+  const probeCached = (): SearchResponse | null => {
+    if (categoryStrategy === 'keyed-only' || categoryStrategy === 'keyed-first') {
+      if (keyedCacheKey) {
+        const hit = getCachedSearchResponse(keyedCacheKey);
+        if (hit) return hit;
+      }
+      if (categoryStrategy === 'keyed-only') return null;
+    }
+    const keylessHit = getCachedSearchResponse(keylessCacheKey);
+    if (keylessHit) return keylessHit;
+    if (keyedCacheKey && categoryStrategy !== 'keyless-only') {
+      return getCachedSearchResponse(keyedCacheKey);
+    }
+    return null;
+  };
+
+  const cached = probeCached();
   if (cached) {
     const hydrated: SearchResponse = {
       ...cached,
@@ -311,6 +353,42 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
     };
     options.onBatch?.(hydrated);
     return hydrated;
+  }
+
+  // Delegate full `news` category runs directly to `searchNews` (`lib/news-service.ts`)
+  if (effectiveCategory === 'news') {
+    const newsResp = await searchNews({
+      query: cleanQ || rawQuery,
+      region: parsedQuery.regionOverride || options.region || 'auto',
+      acceptLanguage: options.acceptLanguage,
+      policyOverrides: profileOverrides,
+      userConfig: options.userConfig,
+      providerDefaults: options.providerDefaults,
+    });
+    const usedKeyedNews = Boolean(
+      newsResp.engineHealth?.some((h) => h.tier === 'keyed' && (h.status === 'ok' || h.status === 'empty'))
+    );
+    const newsResponse: SearchResponse = {
+      query: rawQuery,
+      parsedQuery,
+      category: 'news',
+      results: newsResp.items,
+      totalResults: newsResp.items.length,
+      timeTakenMs: Date.now() - startTime,
+      instantAnswer: instantUtility,
+      relatedTopics: newsResp.clusters.slice(0, 6).map((c) => c.topic),
+      enginesUsed: newsResp.sourcesUsed,
+      page,
+      hasMore: false,
+      cacheHit: false,
+      engineHealth: newsResp.engineHealth ?? [],
+    };
+    options.onBatch?.(newsResponse);
+    setCachedSearchResponse(
+      usedKeyedNews && keyedCacheKey ? keyedCacheKey : keylessCacheKey,
+      newsResponse
+    );
+    return newsResponse;
   }
 
   const enginesUsed: string[] = [];
@@ -321,21 +399,23 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
   let instantAnswer: InstantAnswer | null = instantUtility;
   let newsHighlights: SearchResult[] = [];
   let relatedTopics: string[] = [];
-
-  const cooldownKey = (engine: string) => providerScope ? `${engine}:${providerScope}` : engine;
+  let usedKeyedProvenance = false;
 
   const trackEngine = async (
     engineId: string,
     label: string,
-    fn: () => Promise<number>
+    fn: () => Promise<number>,
+    tier: 'keyless' | 'keyed' = 'keyless',
+    apiKey?: string
   ) => {
-    if (isEngineCoolingDown(cooldownKey(engineId))) {
+    if (isCooldownActive(engineId, tier, apiKey)) {
       engineHealthMap.set(engineId, {
         engine: engineId,
         label,
         status: 'cooldown',
         count: 0,
         durationMs: 0,
+        tier,
       });
       return;
     }
@@ -343,13 +423,15 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
     const t0 = Date.now();
     try {
       const count = await fn();
-      if (count > 0) recordEngineSuccess(cooldownKey(engineId));
+      if (tier === 'keyed') usedKeyedProvenance = true;
+      if (count > 0) recordSuccess(engineId, tier, apiKey);
       engineHealthMap.set(engineId, {
         engine: engineId,
         label,
         status: count > 0 ? 'ok' : 'empty',
         count,
         durationMs: Date.now() - t0,
+        tier,
       });
       if (count > 0 && !enginesUsed.includes(engineId)) {
         enginesUsed.push(engineId);
@@ -358,17 +440,170 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
         options.onBatch(buildSnapshot(false));
       }
     } catch (err) {
-      const isQuota = err instanceof RateLimitQuotaError || err instanceof OpenAlexError && [402, 429].includes(err.status);
-      if (isQuota || err instanceof WebEngineError && err.status === 'cooldown') recordEngineRateLimit(cooldownKey(engineId));
-      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      const isQuota =
+        err instanceof RateLimitQuotaError ||
+        (err instanceof OpenAlexError && [402, 429].includes(err.status));
+      if (isQuota) {
+        recordCooldown(engineId, tier, QUOTA_429_MS, { apiKey });
+      }
+      const isTimeout = err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError');
       engineHealthMap.set(engineId, {
         engine: engineId,
         label,
-        status: err instanceof WebEngineError ? err.status : isQuota ? 'cooldown' : isTimeout ? 'timeout' : 'error',
+        status: isQuota ? 'cooldown' : isTimeout ? 'timeout' : 'error',
         count: 0,
         durationMs: Date.now() - t0,
+        tier,
       });
     }
+  };
+
+  const runAdapterWithPolicy = async (
+    engineId: string,
+    label: string,
+    categoryForResult: SearchCategory,
+    strategy = categoryStrategy,
+    extraCtx: Partial<Omit<AdapterExecutionContext, 'tier' | 'apiKey'>> = {}
+  ) => {
+    const adapter = ALL_MODULAR_ADAPTERS.get(engineId);
+    if (!adapter) return;
+    const t0 = Date.now();
+    const res = await executeWithKeylessFirst(
+      [engineId],
+      [engineId],
+      strategy,
+      {
+        category: categoryForResult,
+        timeRange,
+        region: regionProfile.code,
+        page,
+        parsedQuery,
+        ...extraCtx,
+      },
+      async (id, attemptCtx) => {
+        const target = ALL_MODULAR_ADAPTERS.get(id);
+        if (!target) return { status: 'unsupported', data: [], tier: attemptCtx.tier };
+        return target.run(effectiveQuery, attemptCtx);
+      },
+      { providerConfig: providers, maxTier1Attempts: 1, maxTier2Attempts: 1 }
+    );
+    if (res.usedKeyed) usedKeyedProvenance = true;
+    const lastAttempt = res.attempts[res.attempts.length - 1];
+    const resolvedTier = res.tier ?? lastAttempt?.tier ?? 'keyless';
+    if (res.outcome?.status === 'ok' && res.outcome.data.length > 0) {
+      for (const item of res.outcome.data) {
+        aggregatedResults.push({ ...item, category: categoryForResult });
+      }
+      if (!enginesUsed.includes(engineId)) enginesUsed.push(engineId);
+      engineHealthMap.set(engineId, {
+        engine: engineId,
+        label,
+        status: 'ok',
+        count: res.outcome.data.length,
+        durationMs: Date.now() - t0,
+        tier: resolvedTier,
+      });
+      if (options.onBatch) options.onBatch(buildSnapshot(false));
+    } else {
+      const st =
+        res.attempts.length === 0 && isCooldownActive(engineId, 'keyless')
+          ? 'cooldown'
+          : lastAttempt?.status === 'cooldown'
+          ? 'cooldown'
+          : lastAttempt?.status === 'empty'
+          ? 'empty'
+          : 'error';
+      engineHealthMap.set(engineId, {
+        engine: engineId,
+        label,
+        status: st,
+        count: 0,
+        durationMs: Date.now() - t0,
+        tier: resolvedTier,
+      });
+    }
+  };
+
+  const runAiPool = async (
+    poolConfig: AiPoolConfig | undefined,
+    categoryForResult: SearchCategory,
+    extraCtx: Partial<Omit<AdapterExecutionContext, 'tier' | 'apiKey'>> = {},
+    excludeProviderIds?: ReadonlySet<string>
+  ): Promise<{ providerId: string | null; count: number }> => {
+    if (!poolConfig || poolConfig.slots <= 0) {
+      return { providerId: null, count: 0 };
+    }
+    const t0 = Date.now();
+    const res = await executeAiPoolSlot<SearchResult[]>(
+      poolConfig,
+      effectiveQuery,
+      {
+        category: categoryForResult,
+        timeRange,
+        region: regionProfile.code,
+        page,
+        parsedQuery,
+        ...extraCtx,
+      },
+      ALL_MODULAR_ADAPTERS,
+      {
+        providerConfig: providers,
+        excludeProviderIds,
+      }
+    );
+    if (res.usedKeyed) usedKeyedProvenance = true;
+    for (const attempt of res.attempts) {
+      if (attempt.providerId !== res.providerId) {
+        engineHealthMap.set(attempt.providerId, {
+          engine: attempt.providerId,
+          label: getProviderSpec(attempt.providerId)?.label ?? attempt.providerId,
+          status:
+            attempt.status === 'cooldown'
+              ? 'cooldown'
+              : attempt.status === 'empty'
+              ? 'empty'
+              : 'error',
+          count: 0,
+          durationMs: attempt.durationMs,
+          tier: attempt.tier,
+        });
+      }
+    }
+    if (res.providerId && res.outcome?.status === 'ok' && res.outcome.data.length > 0) {
+      for (const item of res.outcome.data) {
+        aggregatedResults.push({
+          ...item,
+          category: categoryForResult,
+        });
+      }
+      if (!enginesUsed.includes(res.providerId)) enginesUsed.push(res.providerId);
+      engineHealthMap.set(res.providerId, {
+        engine: res.providerId,
+        label: getProviderSpec(res.providerId)?.label ?? res.providerId,
+        status: 'ok',
+        count: res.outcome.data.length,
+        durationMs: Date.now() - t0,
+        tier: res.tier ?? undefined,
+      });
+      if (options.onBatch) options.onBatch(buildSnapshot(false));
+      return { providerId: res.providerId, count: res.outcome.data.length };
+    }
+    if (res.providerId && res.outcome) {
+      engineHealthMap.set(res.providerId, {
+        engine: res.providerId,
+        label: getProviderSpec(res.providerId)?.label ?? res.providerId,
+        status:
+          res.outcome.status === 'empty'
+            ? 'empty'
+            : res.outcome.status === 'cooldown'
+            ? 'cooldown'
+            : 'error',
+        count: 0,
+        durationMs: Date.now() - t0,
+        tier: res.tier ?? undefined,
+      });
+    }
+    return { providerId: res.providerId, count: 0 };
   };
 
   const buildSnapshot = (isFinal: boolean): SearchResponse => {
@@ -379,11 +614,16 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
         ? filtered.filter((r) => r.engine.toLowerCase() !== 'wikipedia')
         : filtered;
 
-    const finalResults = deduplicateAndRank(scoped, cleanQ, {
-      category: effectiveCategory,
-      regionCode: regionProfile.code,
-      timeRange,
-    });
+    const finalResults = fuseAndRankResults(
+      scoped,
+      cleanQ,
+      {
+        category: effectiveCategory,
+        regionCode: regionProfile.code,
+        timeRange,
+      },
+      profile.fusion
+    );
 
     if (isFinal && finalResults.length === 0 && page === 1 && effectiveCategory === 'all') {
       finalResults.push(
@@ -717,314 +957,95 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
     });
   };
 
-  // 2. DuckDuckGo Instant Answer API
-  const ddgInstantTask = async () => {
-    if (!isEngineEnabled('duckduckgo') || page > 1) return;
-    try {
-      const ddgUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(cleanQ)}&format=json&no_html=1&skip_disambig=1`;
-      const res = await fetchWithTimeout(ddgUrl, {}, 2500);
-      if (res.ok) {
-        const data = await res.json();
-        const answerText = data.Answer || data.AbstractText || data.Definition;
-        if (answerText) {
-          instantAnswer = {
-            source: data.AbstractSource || 'DuckDuckGo Instant Answer',
-            heading: data.Heading || cleanQ,
-            text: answerText,
-            url: data.AbstractURL || 'https://duckduckgo.com',
-          };
-        }
-        if (data.AbstractText && !knowledgeBox) {
-          knowledgeBox = {
-            title: data.Heading || cleanQ,
-            subtitle: data.Entity || 'Instant Answer',
-            extract: data.AbstractText,
-            url: data.AbstractURL || 'https://duckduckgo.com',
-            thumbnail: data.Image
-              ? data.Image.startsWith('http')
-                ? data.Image
-                : `https://duckduckgo.com${data.Image}`
-              : undefined,
-            source: data.AbstractSource || 'DuckDuckGo',
-          };
-        }
+  // 2. Lightweight News Highlights Strip for `all` Page 1 (0 AI calls, 0 Fbv4je decodes)
+  const newsHighlightsTask = async () => {
+    if (effectiveCategory !== 'all' || page > 1) return;
 
-        if (Array.isArray(data.RelatedTopics)) {
-          const topics: string[] = [];
-          for (const item of data.RelatedTopics.slice(0, 6)) {
-            if (item.Text) topics.push(item.Text.slice(0, 65));
-          }
-          if (topics.length > 0) relatedTopics = topics;
-        }
-      }
-    } catch {
-      // ignore
-    }
-  };
+    const newsQuery = buildUpstreamNewsQuery(cleanQ, 'TOP', regionProfile);
+    const sportsIntent = isSportsQuery(cleanQ);
+    const collectedHighlights: SearchResult[] = [];
 
-  // Core web engines use the in-process SearXNG-derived adapters.
-  const coreWebTask = async (engine: keyof typeof WEB_ENGINES) => {
-    const label = WEB_ENGINES[engine];
-    if (!isEngineEnabled(engine)) {
-      engineHealthMap.set(engine, { engine, label, status: 'disabled', count: 0, durationMs: 0 });
-      return;
-    }
-    await trackEngine(engine, label, async () => {
-      const query = [
-        parsedQuery.cleanQuery,
-        ...parsedQuery.exactPhrases.map((phrase) => `"${phrase}"`),
-        ...parsedQuery.excludedTerms.map((term) => `-${term}`),
-        parsedQuery.site ? `site:${parsedQuery.site}` : '',
-        parsedQuery.filetype ? `filetype:${parsedQuery.filetype}` : '',
-        parsedQuery.inTitle ? `intitle:"${parsedQuery.inTitle}"` : '',
-      ].filter(Boolean).join(' ');
-      const results = await searchWebEngine(engine, {
-        query, page, region: regionProfile.code, timeRange,
-      });
-      aggregatedResults.push(...results);
-      return results.length;
-    });
-  };
-
-  // 5. Marginalia Search
-  const marginaliaTask = async () => {
-    if (!isEngineEnabled('marginalia')) {
-      engineHealthMap.set('marginalia', { engine: 'marginalia', label: 'Marginalia', status: 'disabled', count: 0, durationMs: 0 });
-      return;
-    }
-    await trackEngine('marginalia', 'Marginalia', async () => {
-      const idxOffset = (page - 1) * 8;
-      const mUrl = `https://api.marginalia.nu/public/search/${encodeURIComponent(cleanQ)}?count=8&index=${idxOffset}`;
-      const res = await fetchWithTimeout(mUrl, { headers: { 'User-Agent': 'SearXMinimal/1.0' } }, 3000);
-      if (!res.ok) return 0;
-      const data = await res.json();
-      const results = Array.isArray(data.results) ? data.results : [];
-      let count = 0;
-      for (let i = 0; i < Math.min(results.length, 8); i++) {
-        const r = results[i];
-        if (!r.url || !r.title) continue;
-        aggregatedResults.push({
-          id: `marginalia-${page}-${i}-${Date.now()}`,
-          title: decodeHtmlEntities(r.title),
-          url: r.url,
-          displayedUrl: getDisplayUrl(r.url),
-          snippet: decodeHtmlEntities(r.description || r.title),
-          engine: 'marginalia',
-          category: 'all',
-          rankPosition: i + 1,
-        });
-        count++;
-      }
-      return count;
-    });
-  };
-
-  // 6. Direct News Highlights & News Vertical (`!news` / `category: 'news'`)
-  const newsTask = async () => {
-    if (page > 1 && effectiveCategory !== 'news') return;
-
-    const subNewsTasks: Promise<void>[] = [
-      trackEngine('bing-news', 'Bing News', async () => {
-        const newsItems: SearchResult[] = [];
-        const res = await fetchWithTimeout(
-          `https://www.bing.com/news/search?q=${encodeURIComponent(
-            cleanQ
-          )}&format=rss&cc=${encodeURIComponent(regionProfile.bingCc)}&setlang=${encodeURIComponent(
-            regionProfile.bingLang
-          )}`,
-          {
-            headers: {
-              'User-Agent': BROWSER_UA,
-              'Accept-Language': `${regionProfile.bingLang},${regionProfile.lang};q=0.9,en;q=0.7`,
-            },
-          },
-          3000
-        );
-        if (!res.ok) return 0;
-        const xml = await res.text();
-        const $ = cheerio.load(xml, { xmlMode: true });
-        $('item').each((i, el) => {
-          if (i >= 8) return false;
-          const title = decodeHtmlEntities($(el).find('title').text().trim());
-          const directUrl = extractBingTargetUrl($(el).find('link').text().trim());
-          const snippet = decodeHtmlEntities($(el).find('description').text().trim());
-          const pubDate = $(el).find('pubDate').text().trim();
-          const source = $(el).find('News\\:Source, source').text().trim();
-          const newsImg =
-            $(el).find('News\\:Image').text().trim() ||
-            $(el).find('media\\:thumbnail, media\\:content').first().attr('url') ||
-            undefined;
-          if (title && directUrl && !directUrl.includes('bing.com/news/')) {
-            newsItems.push({
-              id: `bing-hl-${page}-${i}-${Date.now()}`,
-              title,
-              url: directUrl,
-              displayedUrl: source || extractDomain(directUrl),
-              snippet: snippet || title,
-              engine: 'bing-news',
-              category: 'news',
-              thumbnail: newsImg && newsImg.startsWith('http') ? newsImg : undefined,
-              publishedDate: pubDate
-                ? new Date(pubDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-                : undefined,
-              author: source || extractDomain(directUrl),
-              rankPosition: i,
+    await Promise.allSettled([
+      isEngineEnabled('bing-news')
+        ? trackEngine('bing-news', 'Bing News', async () => {
+            const res = await fetchWithTimeout(
+              `https://www.bing.com/news/search?q=${encodeURIComponent(
+                newsQuery
+              )}&format=rss&cc=${encodeURIComponent(regionProfile.bingCc)}&setlang=${encodeURIComponent(
+                regionProfile.bingLang
+              )}`,
+              {
+                headers: {
+                  'User-Agent': BROWSER_UA,
+                  'Accept-Language': `${regionProfile.bingLang},${regionProfile.lang};q=0.9,en;q=0.7`,
+                },
+              },
+              2800
+            );
+            if (!res.ok) return 0;
+            const xml = await res.text();
+            const $ = cheerio.load(xml, { xmlMode: true });
+            const items: SearchResult[] = [];
+            $('item').each((i, el) => {
+              if (i >= 10) return false;
+              const title = decodeHtmlEntities($(el).find('title').text().trim());
+              const directUrl = extractBingTargetUrl($(el).find('link').text().trim());
+              const snippet = decodeHtmlEntities($(el).find('description').text().trim());
+              const pubDate = $(el).find('pubDate').text().trim();
+              const source = $(el).find('News\\:Source, source').text().trim();
+              const newsImg =
+                $(el).find('News\\:Image').text().trim() ||
+                $(el).find('media\\:thumbnail, media\\:content').first().attr('url') ||
+                undefined;
+              if (title && directUrl && !directUrl.includes('bing.com/news/')) {
+                const candidate: SearchResult = {
+                  id: `bing-hl-${page}-${i}-${Date.now()}`,
+                  title,
+                  url: directUrl,
+                  displayedUrl: source || extractDomain(directUrl),
+                  snippet: snippet || title,
+                  engine: 'bing-news',
+                  category: 'news',
+                  thumbnail: newsImg && newsImg.startsWith('http') ? newsImg : undefined,
+                  publishedDate: pubDate
+                    ? new Date(pubDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+                    : undefined,
+                  author: source || extractDomain(directUrl),
+                  sourceDomain: extractDomain(directUrl),
+                  rankPosition: i,
+                };
+                if (sportsIntent || classifySportsNewsItem(candidate) === 'general') {
+                  items.push(candidate);
+                }
+              }
             });
-          }
-        });
-
-        if (newsItems.length > 0) {
-          newsHighlights = newsItems.slice(0, 5);
-          if (effectiveCategory === 'news') {
-            aggregatedResults.push(...newsItems);
-          }
-        }
-        return newsItems.length;
-      }),
-    ];
-
-    if (effectiveCategory === 'news') {
-      if (isEngineEnabled('firecrawl')) {
-        subNewsTasks.push(
-          trackEngine('firecrawl-news', 'Firecrawl News', async () => {
-            const fcBody: Record<string, any> = { query: cleanQ, sources: ['news'], limit: 8 };
-            if (regionProfile.code !== 'global') {
-              fcBody.location = regionProfile.countryName;
-              fcBody.country = regionProfile.country;
-            }
-            const res = await fetchWithTimeout(
-              'https://api.firecrawl.dev/v2/search',
-              {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  ...(firecrawlKey
-                    ? { Authorization: `Bearer ${firecrawlKey}` }
-                    : {}),
-                },
-                body: JSON.stringify(fcBody),
-              },
-              3800
-            );
-            checkQuotaResponse('firecrawl-news', res);
-            if (!res.ok) return 0;
-            const json = await res.json();
-            const list = Array.isArray(json?.data?.news) ? json.data.news : [];
-            let count = 0;
-            for (let i = 0; i < list.length; i++) {
-              const r = list[i];
-              if (!r?.url || !r?.title) continue;
-              aggregatedResults.push({
-                id: `fc-news-s-${i}-${Date.now()}`,
-                title: decodeHtmlEntities(String(r.title)),
-                url: r.url,
-                displayedUrl: extractDomain(r.url),
-                snippet: cleanMarkdownSnippet(String(r.snippet || r.title), 240),
-                engine: 'firecrawl-news',
-                category: 'news',
-                publishedDate: r.date ? String(r.date) : undefined,
-                thumbnail: r.imageUrl || undefined,
-                rankPosition: i,
-              });
-              count++;
-            }
-            return count;
+            collectedHighlights.push(...items);
+            return items.length;
           })
-        );
-      }
-
-      if (isEngineEnabled('tavily')) {
-        subNewsTasks.push(
-          trackEngine('tavily-news', 'Tavily News', async () => {
-            const res = await fetchWithTimeout(
-              'https://api.tavily.com/search',
-              {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  ...(tavilyKey
-                    ? { Authorization: `Bearer ${tavilyKey}` }
-                    : { 'X-Tavily-Access-Mode': 'keyless' }),
-                },
-                body: JSON.stringify({ query: cleanQ, topic: 'news', days: 7, max_results: 8 }),
-              },
-              3800
+        : Promise.resolve(),
+      isEngineEnabled('google-news')
+        ? trackEngine('google-news', 'Google News', async () => {
+            const gItems = await fetchGoogleNewsRss({
+              query: newsQuery,
+              topic: 'TOP',
+              region: regionProfile.code,
+              decodeMode: 'off',
+              maxDecodes: 0,
+              maxItems: 8,
+              timeoutMs: 2800,
+            });
+            const filtered = gItems.filter(
+              (candidate) => sportsIntent || classifySportsNewsItem(candidate) === 'general'
             );
-            checkQuotaResponse('tavily-news', res);
-            if (!res.ok) return 0;
-            const data = await res.json();
-            const list = Array.isArray(data?.results) ? data.results : [];
-            let count = 0;
-            for (let i = 0; i < list.length; i++) {
-              const r = list[i];
-              if (!r?.url || !r?.title) continue;
-              aggregatedResults.push({
-                id: `tav-news-s-${i}-${Date.now()}`,
-                title: decodeHtmlEntities(String(r.title)),
-                url: r.url,
-                displayedUrl: extractDomain(r.url),
-                snippet: cleanMarkdownSnippet(String(r.content || r.title), 240),
-                engine: 'tavily-news',
-                category: 'news',
-                score: typeof r.score === 'number' ? r.score : undefined,
-                rankPosition: i,
-              });
-              count++;
-            }
-            return count;
+            collectedHighlights.push(...filtered);
+            return filtered.length;
           })
-        );
-      }
+        : Promise.resolve(),
+    ]);
 
-      if (isEngineEnabled('tinyfish')) {
-        subNewsTasks.push(
-          trackEngine('tinyfish-news', 'TinyFish News', async () => {
-            const tfArgs: Record<string, any> = {
-              query: cleanQ,
-              domain_type: 'news',
-              page: Math.max(0, page - 1),
-            };
-            if (regionProfile.code !== 'global') {
-              tfArgs.location = regionProfile.country;
-              tfArgs.language = regionProfile.lang;
-            }
-            const inner = await callMcpSearchTool(
-              'tinyfish-news',
-              'https://agent.tinyfish.ai/mcp',
-              tinyfishKey
-                ? { 'X-API-Key': tinyfishKey }
-                : { 'X-TinyFish-Access-Mode': 'keyless' },
-              'search',
-              tfArgs,
-              3800
-            );
-            if (!inner) return 0;
-            const parsed = JSON.parse(inner);
-            const list = Array.isArray(parsed.results) ? parsed.results.slice(0, 8) : [];
-            let count = 0;
-            for (let i = 0; i < list.length; i++) {
-              const r = list[i];
-              if (!r?.url || !r?.title) continue;
-              aggregatedResults.push({
-                id: `tf-news-s-${i}-${Date.now()}`,
-                title: decodeHtmlEntities(String(r.title)),
-                url: r.url,
-                displayedUrl: r.site_name || extractDomain(r.url),
-                snippet: cleanMarkdownSnippet(String(r.snippet || r.title), 240),
-                engine: 'tinyfish-news',
-                category: 'news',
-                publishedDate: r.date ? String(r.date) : undefined,
-                rankPosition: i,
-              });
-              count++;
-            }
-            return count;
-          })
-        );
-      }
+    if (collectedHighlights.length > 0) {
+      newsHighlights = collectedHighlights.slice(0, 5);
     }
-
-    await Promise.allSettled(subNewsTasks);
   };
 
   // 7. Code & Developer Sources (GitHub, DeepWiki, Google Code Wiki, Exa Code, Context7, GitMCP, MDN, Firecrawl Dev, Packages, Stack Overflow, Hacker News)
@@ -1064,7 +1085,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
 
     // 7A. GitHub Repositories (enriched with verified DeepWiki, star-gated Google Code Wiki, GitMCP, optional trusted OpenDeepWiki)
     const githubPromise = (async () => {
-      if (!isEngineEnabled('github')) {
+      if (!isEngineEnabled('github', 'code')) {
         engineHealthMap.set('github', { engine: 'github', label: 'GitHub', status: 'disabled', count: 0, durationMs: 0 });
         return;
       }
@@ -1075,11 +1096,17 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
         if (!ghRes.ok) return 0;
         const ghData = await ghRes.json();
         const items = Array.isArray(ghData.items) ? ghData.items : [];
+        const dwProbeCap = effectiveCategory === 'code' ? 2 : 1;
 
-        if (isEngineEnabled('deepwiki') && page === 1 && items.length > 0) {
+        if (
+          isEngineEnabled('deepwiki', 'code') &&
+          page === 1 &&
+          items.length > 0 &&
+          (effectiveCategory === 'code' || Boolean(searchIntent.repoSlug))
+        ) {
           await Promise.allSettled(
             items
-              .slice(0, 3)
+              .slice(0, dwProbeCap)
               .filter((it: any) => Boolean(it?.full_name))
               .map((it: any) => probeDeepWikiStructure(it.full_name))
           );
@@ -1138,43 +1165,48 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
     })();
     subTasks.push(githubPromise);
 
-    // 7B. Exa Code Context MCP (`get_code_context_exa`)
-    if (isEngineEnabled('exa-code')) {
+    const codeSignalsActive = profile.categories.code.signalGating !== false && allowedEngines === null;
+
+    // 7B. grep.app Literal Code Search
+    if (isEngineEnabled('grep-app', 'code')) {
+      subTasks.push(runAdapterWithPolicy('grep-app', 'grep.app', 'code', 'keyless-only'));
+    }
+
+    // 7B2. Keyless-first AI Code Pool (1 primary slot: Parallel -> Exa -> Keenable)
+    if (allowedEngines) {
+      if (isEngineEnabled('parallel', 'code')) {
+        subTasks.push(runAdapterWithPolicy('parallel', 'Parallel AI', 'code'));
+      }
+      if (isEngineEnabled('exa', 'code') || isEngineEnabled('exa-code', 'code')) {
+        subTasks.push(
+          runAdapterWithPolicy('exa', 'Exa Code Context', 'code', categoryStrategy, {
+            exaCategory: 'github',
+          })
+        );
+      }
+      if (isEngineEnabled('keenable', 'code')) {
+        subTasks.push(runAdapterWithPolicy('keenable', 'Keenable', 'code'));
+      }
+      if (isEngineEnabled('firecrawl', 'code') || isEngineEnabled('firecrawl-dev', 'code')) {
+        subTasks.push(runAdapterWithPolicy('firecrawl', 'Firecrawl Dev', 'code'));
+      }
+      if (isEngineEnabled('jina-search', 'code') && jinaKey) {
+        subTasks.push(runAdapterWithPolicy('jina-search', 'Jina Code Search', 'code', 'keyed-only'));
+      }
+    } else if (
+      effectiveCategory === 'code' &&
+      page === 1 &&
+      (profile.categories.code.aiPool?.slots ?? 0) > 0
+    ) {
       subTasks.push(
-        trackEngine('exa-code', 'Exa Code Context', async () => {
-          const text = await callMcpSearchTool(
-            'exa-code',
-            'https://mcp.exa.ai/mcp?tools=web_search_exa,get_code_context_exa',
-            exaKey ? { 'x-api-key': exaKey } : {},
-            'get_code_context_exa',
-            { query: cleanQ, tokensNum: 2500 },
-            4200
-          );
-          if (!text) return 0;
-          const items = parseExaMcpTextResponse(text).slice(0, 6);
-          for (let i = 0; i < items.length; i++) {
-            const it = items[i];
-            aggregatedResults.push({
-              id: `exa-code-${i}-${Date.now()}`,
-              title: it.title,
-              url: it.url,
-              displayedUrl: getDisplayUrl(it.url),
-              snippet: it.snippet,
-              engine: 'exa-code',
-              category: 'code',
-              codeSection: 'docs',
-              publishedDate: it.publishedDate,
-              author: it.author,
-              rankPosition: i,
-            });
-          }
-          return items.length;
-        })
+        runAiPool(profile.categories.code.aiPool, 'code', { exaCategory: 'github' }).then(
+          () => undefined
+        )
       );
     }
 
     // 7C. Context7 Docs Retrieval (keyless baseline, enhanced with optional user Context7 key)
-    if (isEngineEnabled('context7') && page === 1) {
+    if (isEngineEnabled('context7', 'code') && page === 1) {
       subTasks.push(
         trackEngine('context7', 'Context7 Docs', async () => {
           const c7Headers: Record<string, string> = c7Key ? { Authorization: `Bearer ${c7Key}` } : {};
@@ -1221,8 +1253,11 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       );
     }
 
-    // 7D. MDN Web Docs (Keyless Web/JS/CSS/HTTP reference)
-    if (isEngineEnabled('mdn')) {
+    // 7D. MDN Web Docs (Keyless Web/JS/CSS/HTTP reference, signal-gated)
+    if (
+      isEngineEnabled('mdn', 'code') &&
+      (!codeSignalsActive || /\b(css|html|dom|fetch|web api|http)\b/i.test(cleanQ))
+    ) {
       subTasks.push(
         trackEngine('mdn', 'MDN Web Docs', async () => {
           const mdnUrl = `https://developer.mozilla.org/api/v1/search?q=${encodeURIComponent(cleanQ)}&locale=en-US&page=${page}`;
@@ -1251,50 +1286,11 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       );
     }
 
-    // 7E. Firecrawl Developer Docs & GitHub Issues/README Search
-    if (isEngineEnabled('firecrawl-dev') && page === 1) {
-      subTasks.push(
-        trackEngine('firecrawl-dev', 'Firecrawl Dev', async () => {
-          const res = await fetchWithTimeout(
-            'https://api.firecrawl.dev/v2/search',
-            {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(firecrawlKey ? { Authorization: `Bearer ${firecrawlKey}` } : {}),
-              },
-              body: JSON.stringify({ query: cleanQ, categories: ['developer'], limit: 5 }),
-            },
-            3800
-          );
-          checkQuotaResponse('firecrawl-dev', res);
-          if (!res.ok) return 0;
-          const json = await res.json();
-          const list = Array.isArray(json?.data?.web) ? json.data.web : [];
-          let count = 0;
-          for (let i = 0; i < list.length; i++) {
-            const r = list[i];
-            if (!r?.url || !r?.title) continue;
-            aggregatedResults.push({
-              id: `fc-dev-${i}-${Date.now()}`,
-              title: decodeHtmlEntities(String(r.title)),
-              url: r.url,
-              displayedUrl: getDisplayUrl(r.url),
-              snippet: cleanMarkdownSnippet(String(r.description || r.title), 260),
-              engine: 'firecrawl-dev',
-              category: 'code',
-              codeSection: 'docs',
-              rankPosition: i,
-            });
-            count++;
-          }
-          return count;
-        })
-      );
-    }
-
-    // 7F. Package Registries: npm, Crates.io, PyPI
-    if (isEngineEnabled('npm')) {
+    // 7F. Package Registries: npm, Crates.io, PyPI (signal-gated)
+    if (
+      isEngineEnabled('npm', 'code') &&
+      (!codeSignalsActive || /\b(npm|node|react|next|typescript|ts|js)\b/i.test(cleanQ))
+    ) {
       subTasks.push(
         trackEngine('npm', 'npm Registry', async () => {
           const npmUrl = `https://registry.npmjs.org/-/v1/search?text=${encodeURIComponent(cleanQ)}&size=4&from=${(page - 1) * 4}`;
@@ -1330,7 +1326,10 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       );
     }
 
-    if (isEngineEnabled('crates')) {
+    if (
+      isEngineEnabled('crates', 'code') &&
+      (!codeSignalsActive || /\b(rust|cargo|crate|tokio)\b/i.test(cleanQ))
+    ) {
       subTasks.push(
         trackEngine('crates', 'Crates.io', async () => {
           const cratesUrl = `https://crates.io/api/v1/crates?q=${encodeURIComponent(cleanQ)}&per_page=4&page=${page}`;
@@ -1364,7 +1363,11 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       );
     }
 
-    if (isEngineEnabled('pypi') && page === 1) {
+    if (
+      isEngineEnabled('pypi', 'code') &&
+      page === 1 &&
+      (!codeSignalsActive || /\b(python|pip|pydantic|fastapi|torch)\b/i.test(cleanQ))
+    ) {
       const firstToken = cleanQ.split(/\s+/)[0]?.toLowerCase().replace(/[^a-z0-9._-]/g, '');
       if (firstToken && firstToken.length >= 2) {
         subTasks.push(
@@ -1396,7 +1399,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
     }
 
     // 7G. Stack Overflow & Hacker News (`qa`)
-    if (isEngineEnabled('stackoverflow')) {
+    if (isEngineEnabled('stackoverflow', 'code')) {
       subTasks.push(
         trackEngine('stackoverflow', 'Stack Overflow', async () => {
           const soUrl = `https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=relevance&q=${encodeURIComponent(
@@ -1434,7 +1437,10 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       engineHealthMap.set('stackoverflow', { engine: 'stackoverflow', label: 'Stack Overflow', status: 'disabled', count: 0, durationMs: 0 });
     }
 
-    if (isEngineEnabled('hackernews')) {
+    if (
+      isEngineEnabled('hackernews', 'code') &&
+      (effectiveCategory === 'code' || Boolean(allowedEngines?.has('hackernews')))
+    ) {
       subTasks.push(
         trackEngine('hackernews', 'Hacker News', async () => {
           let dateFilter = '';
@@ -1489,7 +1495,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       const targetSlug = discoveredRepoSlugs[0];
       const followUps: Promise<void>[] = [];
 
-      if (isEngineEnabled('deepwiki') && page === 1 && targetSlug) {
+      if (isEngineEnabled('deepwiki', 'code') && page === 1 && targetSlug) {
         followUps.push(
           trackEngine('deepwiki', 'DeepWiki & Code Wiki', async () => {
             let count = 0;
@@ -1575,60 +1581,6 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
         );
       }
 
-      if (isEngineEnabled('gitmcp') && page === 1) {
-        followUps.push(
-          trackEngine('gitmcp', 'GitMCP Docs', async () => {
-            let owner: string | undefined;
-            let repo: string | undefined;
-            if (targetSlug && targetSlug.includes('/')) {
-              [owner, repo] = targetSlug.split('/');
-            } else {
-              const libCandidate = cleanQ.split(/\s+/)[0];
-              if (libCandidate && libCandidate.length >= 2) {
-                const mapRes = await callSessionMcpTool(
-                  'gitmcp',
-                  'https://gitmcp.io/docs',
-                  'match_common_libs_owner_repo_mapping',
-                  { library: libCandidate },
-                  3000
-                );
-                const slugMatch = mapRes.text?.match(/\b([a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+)\b/);
-                if (slugMatch?.[1]) {
-                  [owner, repo] = slugMatch[1].split('/');
-                }
-              }
-            }
-
-            if (!owner || !repo) return 0;
-            const searchRes = await callSessionMcpTool(
-              'gitmcp',
-              'https://gitmcp.io/docs',
-              'search_generic_documentation',
-              { owner, repo, query: cleanQ },
-              3800
-            );
-            const slug = `${owner}/${repo}`;
-            const gitmcpUrl = `https://gitmcp.io/${slug}`;
-            const snippet = searchRes.text
-              ? cleanMarkdownSnippet(searchRes.text, 280)
-              : `Keyless GitMCP live repository documentation server for ${slug}.`;
-            aggregatedResults.push({
-              id: `gitmcp-${slug}`,
-              title: `${slug} — GitMCP Live Repo Docs`,
-              url: `https://github.com/${slug}`,
-              displayedUrl: `gitmcp.io › ${slug}`,
-              snippet,
-              engine: 'gitmcp',
-              category: 'code',
-              codeSection: 'docs',
-              mcpUrl: gitmcpUrl,
-              rankPosition: 0,
-            });
-            return 1;
-          })
-        );
-      }
-
       if (followUps.length > 0) {
         await Promise.allSettled(followUps);
       }
@@ -1643,8 +1595,14 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
     if (page > 1) return;
     const primaryLang = regionProfile.wikiLang || 'en';
     const [oaTopicRes, wikiRes, sepRes] = await Promise.allSettled([
-      isEngineEnabled('openalex')
-        ? openAlexGet('topics', { search: cleanQ, per_page: '2' }, providers.openAlexApiKey, 2800)
+      isEngineEnabled('openalex', 'science')
+        ? openAlexGet(
+            'topics',
+            { search: cleanQ, per_page: '2' },
+            providers.openAlexApiKey,
+            2800,
+            { strategy: profile.categories.science.aiPool?.strategy ?? 'keyless-first' }
+          )
         : Promise.resolve(null),
       (async () => {
         const tryLang = async (lang: string) => {
@@ -1754,23 +1712,52 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
   // 9. PaperSearch Multi-Source Academic Suite
   const scienceTask = async () => {
     const paperTasks: Promise<void>[] = [];
+    const sciAiPool = profile.categories.science.aiPool;
+    const sciStrategy = sciAiPool?.strategy ?? 'keyless-first';
+    const sciSignalsActive = profile.categories.science.signalGating !== false && allowedEngines === null;
 
-    if (isEngineEnabled('openalex')) {
+    if (isEngineEnabled('openalex', 'science')) {
+      const openAlexTier =
+        sciStrategy === 'keyed-only' || (sciStrategy === 'keyed-first' && providers.openAlexApiKey)
+          ? 'keyed'
+          : 'keyless';
       paperTasks.push(
-        trackEngine('openalex', 'OpenAlex', async () => {
-          const data = await openAlexGet('works', {
-            search: cleanQ, per_page: '10', page: String(page),
-            ...(parsedQuery.bang?.sectionHint === 'datasets' ? { filter: 'type:dataset' } : {}),
-          }, providers.openAlexApiKey);
-          if (!Array.isArray(data.results)) throw new Error('Invalid OpenAlex search response');
-          const works = data.results.map((work: any, rank: number) => mapOpenAlexWork(work, rank)).filter(Boolean);
-          aggregatedResults.push(...works);
-          return works.length;
-        })
+        trackEngine(
+          'openalex',
+          'OpenAlex',
+          async () => {
+            const data = await openAlexGet(
+              'works',
+              {
+                search: cleanQ,
+                per_page: '10',
+                page: String(page),
+                ...(parsedQuery.bang?.sectionHint === 'datasets' ? { filter: 'type:dataset' } : {}),
+              },
+              providers.openAlexApiKey,
+              3500,
+              { strategy: sciStrategy }
+            );
+            if (providers.openAlexApiKey && isCooldownActive('openalex', 'keyless')) {
+              usedKeyedProvenance = true;
+            }
+            if (!Array.isArray(data.results)) throw new Error('Invalid OpenAlex search response');
+            const works = data.results.map((work: any, rank: number) => mapOpenAlexWork(work, rank)).filter(Boolean);
+            aggregatedResults.push(...works);
+            return works.length;
+          },
+          openAlexTier,
+          openAlexTier === 'keyed' ? providers.openAlexApiKey : undefined
+        )
       );
     }
 
-    if (isEngineEnabled('semanticscholar')) {
+    if (
+      isEngineEnabled('semanticscholar', 'science') &&
+      (!sciSignalsActive ||
+        isCooldownActive('openalex', 'keyless') ||
+        /\b(llm|transformer|neural|benchmark)\b|cs\./i.test(cleanQ))
+    ) {
       paperTasks.push(
         trackEngine('semanticscholar', 'Semantic Scholar', async () => {
           const offset = (page - 1) * 8;
@@ -1819,7 +1806,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       );
     }
 
-    if (isEngineEnabled('openaire')) {
+    if (allowedEngines !== null && isEngineEnabled('openaire', 'science')) {
       paperTasks.push(
         trackEngine('openaire', 'OpenAIRE Graph', async () => {
           const oaGraphUrl = `https://api.openaire.eu/graph/v1/researchProducts?search=${encodeURIComponent(
@@ -1865,7 +1852,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       );
     }
 
-    if (isEngineEnabled('europepmc')) {
+    if (isEngineEnabled('europepmc', 'science')) {
       paperTasks.push(
         trackEngine('europepmc', 'Europe PMC', async () => {
           const epmcUrl = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(
@@ -1915,7 +1902,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       );
     }
 
-    if (isEngineEnabled('pubmed')) {
+    if (allowedEngines !== null && isEngineEnabled('pubmed', 'science')) {
       paperTasks.push(
         trackEngine('pubmed', 'PubMed', async () => {
           const retstart = (page - 1) * 6;
@@ -1970,7 +1957,13 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       );
     }
 
-    if (isEngineEnabled('hal')) {
+    if (
+      isEngineEnabled('hal', 'science') &&
+      (!sciSignalsActive ||
+        regionProfile.code === 'fr-FR' ||
+        /[àâçéèêëîïôûùüÿœæ]/i.test(cleanQ) ||
+        detectQueryRegionHint(cleanQ) === 'fr-FR')
+    ) {
       paperTasks.push(
         trackEngine('hal', 'HAL Archive', async () => {
           const start = (page - 1) * 6;
@@ -2013,7 +2006,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       );
     }
 
-    if (isEngineEnabled('crossref')) {
+    if (isEngineEnabled('crossref', 'science')) {
       paperTasks.push(
         trackEngine('crossref', 'CrossRef', async () => {
           const offset = (page - 1) * 8;
@@ -2064,7 +2057,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       );
     }
 
-    if (isEngineEnabled('arxiv')) {
+    if (isEngineEnabled('arxiv', 'science')) {
       paperTasks.push(
         trackEngine('arxiv', 'arXiv', async () => {
           const start = (page - 1) * 8;
@@ -2072,6 +2065,10 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
             cleanQ
           )}&start=${start}&max_results=8`;
           const res = await fetchWithTimeout(arxivUrl, {}, 3500);
+          if (res.status === 403 || res.status === 429) {
+            recordCooldown('arxiv', 'keyless', ARXIV_403_MS);
+            return 0;
+          }
           if (!res.ok) return 0;
           const xml = await res.text();
           const $ = cheerio.load(xml, { xmlMode: true });
@@ -2112,7 +2109,11 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       );
     }
 
-    if (isEngineEnabled('inspire')) {
+    if (
+      isEngineEnabled('inspire', 'science') &&
+      (!sciSignalsActive ||
+        /\b(quantum|hep|particle|cern|higgs|lagrangian)\b|arxiv:hep/i.test(cleanQ))
+    ) {
       paperTasks.push(
         trackEngine('inspire', 'INSPIRE-HEP', async () => {
           const insUrl = `https://inspirehep.net/api/literature?q=${encodeURIComponent(cleanQ)}&size=6&page=${page}`;
@@ -2157,7 +2158,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       );
     }
 
-    if (isEngineEnabled('datacite')) {
+    if (allowedEngines !== null && isEngineEnabled('datacite', 'science')) {
       paperTasks.push(
         trackEngine('datacite', 'DataCite', async () => {
           const dcTypeParam =
@@ -2202,7 +2203,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       );
     }
 
-    if (isEngineEnabled('core') && coreKey) {
+    if (allowedEngines !== null && isEngineEnabled('core', 'science') && coreKey) {
       paperTasks.push(
         trackEngine('core', 'CORE Open Access', async () => {
           const offset = (page - 1) * 6;
@@ -2243,536 +2244,237 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       );
     }
 
+    if (allowedEngines !== null) {
+      if (isEngineEnabled('exa', 'science')) {
+        paperTasks.push(
+          runAdapterWithPolicy('exa', 'Exa Science', 'science', sciStrategy, {
+            exaCategory: 'publication',
+          })
+        );
+      }
+      if (isEngineEnabled('keenable', 'science')) {
+        paperTasks.push(runAdapterWithPolicy('keenable', 'Keenable', 'science', sciStrategy));
+      }
+      if (isEngineEnabled('parallel', 'science')) {
+        paperTasks.push(runAdapterWithPolicy('parallel', 'Parallel AI', 'science', sciStrategy));
+      }
+      if (isEngineEnabled('jina-search', 'science') && jinaKey) {
+        paperTasks.push(runAdapterWithPolicy('jina-search', 'Jina Science Search', 'science', 'keyed-only'));
+      }
+    } else if (effectiveCategory === 'science' && page === 1) {
+      if ((sciAiPool?.slots ?? 0) > 0) {
+        paperTasks.push(
+          runAiPool(sciAiPool, 'science', { exaCategory: 'publication' }).then(() => undefined)
+        );
+      }
+      if (jinaKey && sciStrategy !== 'keyless-only') {
+        const jinaMode = /\b(finance|ssrn|policy|economics)\b/i.test(cleanQ)
+          ? 'ssrn'
+          : /\.pdf\b/i.test(cleanQ)
+          ? 'pdf'
+          : isCooldownActive('arxiv', 'keyless')
+          ? 'arxiv'
+          : undefined;
+        if (jinaMode) {
+          paperTasks.push(
+            runAdapterWithPolicy('jina-search', 'Jina Science Search', 'science', 'keyed-only', {
+              jinaMode,
+            })
+          );
+        }
+      }
+    }
+
     await Promise.allSettled(paperTasks);
   };
 
-  // 9. Images (Openverse & Wikimedia Commons)
+  // 9. Images (Openverse, Wikimedia Commons & Keyless-first AI Image Pool)
   const imagesTask = async () => {
-    await Promise.allSettled([
-      trackEngine('openverse', 'Openverse', async () => {
-        const ovUrl = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(cleanQ)}&page_size=18&page=${page}`;
-        const ovRes = await fetchWithTimeout(
-          ovUrl,
-          { headers: { 'User-Agent': 'SearXMinimal-Metasearch' } },
-          3500
+    const imgTasks: Promise<void>[] = [];
+
+    if (isEngineEnabled('openverse', 'images')) {
+      imgTasks.push(
+        trackEngine('openverse', 'Openverse', async () => {
+          const ovUrl = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(cleanQ)}&page_size=18&page=${page}`;
+          const ovRes = await fetchWithTimeout(
+            ovUrl,
+            { headers: { 'User-Agent': 'SearXMinimal-Metasearch' } },
+            3500
+          );
+          if (!ovRes.ok) return 0;
+          const ovData = await ovRes.json();
+          const results = Array.isArray(ovData.results) ? ovData.results : [];
+          let count = 0;
+          results.forEach((item: any, idx: number) => {
+            if (item.thumbnail || item.url) {
+              aggregatedResults.push({
+                id: `ov-${item.id}`,
+                title: item.title || cleanQ,
+                url: item.foreign_landing_url || item.url,
+                displayedUrl: getDisplayUrl(item.foreign_landing_url || item.url),
+                snippet: `${item.creator ? `By ${item.creator} · ` : ''}${
+                  item.license?.toUpperCase() || 'CC'
+                } · ${item.width || 0}×${item.height || 0}`,
+                engine: 'openverse',
+                category: 'images',
+                thumbnail: item.thumbnail || item.url,
+                imageWidth: item.width,
+                imageHeight: item.height,
+                rankPosition: idx,
+              });
+              count++;
+            }
+          });
+          return count;
+        })
+      );
+    }
+
+    if (isEngineEnabled('wikimedia', 'images')) {
+      imgTasks.push(
+        trackEngine('wikimedia', 'Wikimedia', async () => {
+          const gsrOffset = (page - 1) * 10;
+          const wmUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+            cleanQ
+          )}&gsrnamespace=6&gsroffset=${gsrOffset}&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=600&format=json&origin=*`;
+          const wmRes = await fetchWithTimeout(wmUrl, {}, 2800);
+          if (!wmRes.ok) return 0;
+          const wmData = await wmRes.json();
+          const pages = wmData.query?.pages || {};
+          let count = 0;
+          Object.keys(pages).forEach((pid, idx) => {
+            const p = pages[pid];
+            const info = p.imageinfo?.[0];
+            if (info && (info.thumburl || info.url)) {
+              const cleanTitle = (p.title || '').replace(/^File:/, '').replace(/\.[^.]+$/, '');
+              aggregatedResults.push({
+                id: `wm-${pid}`,
+                title: cleanTitle || cleanQ,
+                url: info.descriptionurl || info.url,
+                displayedUrl: 'commons.wikimedia.org',
+                snippet: `${info.width || 0}×${info.height || 0} px · Wikimedia Commons`,
+                engine: 'wikimedia',
+                category: 'images',
+                thumbnail: info.thumburl || info.url,
+                imageWidth: info.width,
+                imageHeight: info.height,
+                rankPosition: idx,
+              });
+              count++;
+            }
+          });
+          return count;
+        })
+      );
+    }
+
+    const imgAiPool = profile.categories.images.aiPool;
+    const imgStrategy = imgAiPool?.strategy ?? 'keyless-first';
+    if (allowedEngines !== null) {
+      if (isEngineEnabled('firecrawl', 'images')) {
+        imgTasks.push(runAdapterWithPolicy('firecrawl', 'Firecrawl Images', 'images', imgStrategy));
+      }
+      if (isEngineEnabled('parallel', 'images')) {
+        imgTasks.push(runAdapterWithPolicy('parallel', 'Parallel Images', 'images', imgStrategy));
+      }
+      if (isEngineEnabled('jina-search', 'images') && jinaKey) {
+        imgTasks.push(
+          runAdapterWithPolicy('jina-search', 'Jina Image Search', 'images', 'keyed-only', {
+            jinaMode: 'images',
+          })
         );
-        if (!ovRes.ok) return 0;
-        const ovData = await ovRes.json();
-        const results = Array.isArray(ovData.results) ? ovData.results : [];
-        let count = 0;
-        results.forEach((item: any, idx: number) => {
-          if (item.thumbnail || item.url) {
-            aggregatedResults.push({
-              id: `ov-${item.id}`,
-              title: item.title || cleanQ,
-              url: item.foreign_landing_url || item.url,
-              displayedUrl: getDisplayUrl(item.foreign_landing_url || item.url),
-              snippet: `${item.creator ? `By ${item.creator} · ` : ''}${
-                item.license?.toUpperCase() || 'CC'
-              } · ${item.width || 0}×${item.height || 0}`,
-              engine: 'openverse',
-              category: 'images',
-              thumbnail: item.thumbnail || item.url,
-              imageWidth: item.width,
-              imageHeight: item.height,
-              rankPosition: idx,
-            });
-            count++;
-          }
-        });
-        return count;
-      }),
-      trackEngine('wikimedia', 'Wikimedia', async () => {
-        const gsrOffset = (page - 1) * 10;
-        const wmUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-          cleanQ
-        )}&gsrnamespace=6&gsroffset=${gsrOffset}&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=600&format=json&origin=*`;
-        const wmRes = await fetchWithTimeout(wmUrl, {}, 2800);
-        if (!wmRes.ok) return 0;
-        const wmData = await wmRes.json();
-        const pages = wmData.query?.pages || {};
-        let count = 0;
-        Object.keys(pages).forEach((pid, idx) => {
-          const p = pages[pid];
-          const info = p.imageinfo?.[0];
-          if (info && (info.thumburl || info.url)) {
-            const cleanTitle = (p.title || '').replace(/^File:/, '').replace(/\.[^.]+$/, '');
-            aggregatedResults.push({
-              id: `wm-${pid}`,
-              title: cleanTitle || cleanQ,
-              url: info.descriptionurl || info.url,
-              displayedUrl: 'commons.wikimedia.org',
-              snippet: `${info.width || 0}×${info.height || 0} px · Wikimedia Commons`,
-              engine: 'wikimedia',
-              category: 'images',
-              thumbnail: info.thumburl || info.url,
-              imageWidth: info.width,
-              imageHeight: info.height,
-              rankPosition: idx,
-            });
-            count++;
-          }
-        });
-        return count;
-      }),
-    ]);
+      }
+    } else if (page === 1 && (imgAiPool?.slots ?? 0) > 0) {
+      imgTasks.push(
+        runAiPool(imgAiPool, 'images', { jinaMode: 'images' }).then(() => undefined)
+      );
+    }
+
+    await Promise.allSettled(imgTasks);
   };
 
-  // 10. Videos (YouTube + Internet Archive)
+  // 10. Videos (YouTube + Internet Archive, 0 AI calls)
   const videosTask = async () => {
-    await Promise.allSettled([
-      trackEngine('internet-archive', 'Internet Archive', async () => {
-        const iaUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
-          cleanQ
-        )}+AND+mediatype:movies&fl[]=identifier,title,description,downloads,date&output=json&rows=10&page=${page}`;
-        const iaRes = await fetchWithTimeout(iaUrl, {}, 3000);
-        if (!iaRes.ok) return 0;
-        const iaData = await iaRes.json();
-        const docs = iaData.response?.docs || [];
-        docs.forEach((doc: any, idx: number) => {
-          const videoId = doc.identifier;
-          aggregatedResults.push({
-            id: `ia-${videoId}`,
-            title: doc.title || cleanQ,
-            url: `https://archive.org/details/${videoId}`,
-            displayedUrl: `archive.org › ${videoId}`,
-            snippet: doc.description
-              ? decodeHtmlEntities(String(doc.description).slice(0, 180))
-              : 'Public video stream from Internet Archive',
-            engine: 'internet-archive',
-            category: 'videos',
-            thumbnail: `https://archive.org/services/img/${videoId}`,
-            embedUrl: `https://archive.org/embed/${videoId}`,
-            publishedDate: doc.date ? new Date(doc.date).toLocaleDateString() : undefined,
-            views: doc.downloads ? `${Number(doc.downloads).toLocaleString()} views` : undefined,
-            rankPosition: idx + 1,
-          });
-        });
-        return docs.length;
-      }),
-      trackEngine('youtube', 'YouTube', async () => {
-        if (page > 1) return 0;
-        const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanQ)}`;
-        const ytRes = await fetchWithTimeout(
-          ytUrl,
-          { headers: { 'User-Agent': BROWSER_UA, 'Accept-Language': 'en-US,en;q=0.9' } },
-          3200
-        );
-        if (!ytRes.ok) return 0;
-        const html = await ytRes.text();
-        const rendererMatches = Array.from(
-          html.matchAll(/"videoRenderer":\{"videoId":"([a-zA-Z0-9_-]{11})"[\s\S]{0,600}?"title":\{"runs":\[\{"text":"([^"]+)"\}/g)
-        );
-        const seenIds = new Set<string>();
-        let idx = 0;
-
-        for (const m of rendererMatches) {
-          const vid = m[1];
-          const vidTitle = m[2]?.replace(/\\u0026/g, '&').replace(/\\"/g, '"');
-          if (!seenIds.has(vid)) {
-            seenIds.add(vid);
+    const videoTasks: Promise<void>[] = [];
+    if (isEngineEnabled('internet-archive', 'videos')) {
+      videoTasks.push(
+        trackEngine('internet-archive', 'Internet Archive', async () => {
+          const iaUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
+            cleanQ
+          )}+AND+mediatype:movies&fl[]=identifier,title,description,downloads,date&output=json&rows=10&page=${page}`;
+          const iaRes = await fetchWithTimeout(iaUrl, {}, 3000);
+          if (!iaRes.ok) return 0;
+          const iaData = await iaRes.json();
+          const docs = iaData.response?.docs || [];
+          docs.forEach((doc: any, idx: number) => {
+            const videoId = doc.identifier;
             aggregatedResults.push({
-              id: `yt-${vid}`,
-              title: vidTitle || `${cleanQ} — Video`,
-              url: `https://www.youtube.com/watch?v=${vid}`,
-              displayedUrl: `youtube.com › watch`,
-              snippet: `Watch ${vidTitle || cleanQ} on YouTube (privacy-enhanced embed ready).`,
-              engine: 'youtube',
+              id: `ia-${videoId}`,
+              title: doc.title || cleanQ,
+              url: `https://archive.org/details/${videoId}`,
+              displayedUrl: `archive.org › ${videoId}`,
+              snippet: doc.description
+                ? decodeHtmlEntities(String(doc.description).slice(0, 180))
+                : 'Public video stream from Internet Archive',
+              engine: 'internet-archive',
               category: 'videos',
-              thumbnail: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
-              embedUrl: `https://www.youtube-nocookie.com/embed/${vid}`,
-              duration: 'Video',
-              rankPosition: idx++,
+              thumbnail: `https://archive.org/services/img/${videoId}`,
+              embedUrl: `https://archive.org/embed/${videoId}`,
+              publishedDate: doc.date ? new Date(doc.date).toLocaleDateString() : undefined,
+              views: doc.downloads ? `${Number(doc.downloads).toLocaleString()} views` : undefined,
+              rankPosition: idx + 1,
             });
-            if (seenIds.size >= 10) break;
-          }
-        }
-        return seenIds.size;
-      }),
-    ]);
-  };
-
-  // 11. Newer Keyless AI & MCP Search Endpoints (Exa, Parallel, Tavily, Firecrawl, FreeSerp, Keenable, TinyFish)
-  const exaTask = async () => {
-    if (!isEngineEnabled('exa')) {
-      engineHealthMap.set('exa', { engine: 'exa', label: 'Exa MCP', status: 'disabled', count: 0, durationMs: 0 });
-      return;
-    }
-    if (page > 1) return;
-    await trackEngine('exa', 'Exa MCP', async () => {
-      const text = await callMcpSearchTool(
-        'exa',
-        'https://mcp.exa.ai/mcp',
-        exaKey ? { 'x-api-key': exaKey } : {},
-        'web_search_exa',
-        {
-          query: effectiveQuery,
-          objective: `Find authoritative, up-to-date pages about ${cleanQ}`,
-          numResults: 6,
-        },
-        4200
-      );
-      if (!text) return 0;
-      const items = parseExaMcpTextResponse(text);
-      for (let i = 0; i < items.length; i++) {
-        const it = items[i];
-        aggregatedResults.push({
-          id: `exa-${i}-${Date.now()}`,
-          title: it.title,
-          url: it.url,
-          displayedUrl: getDisplayUrl(it.url),
-          snippet: it.snippet,
-          engine: 'exa',
-          category: 'all',
-          publishedDate: it.publishedDate,
-          author: it.author,
-          rankPosition: i,
-        });
-      }
-      return items.length;
-    });
-  };
-
-  const parallelTask = async () => {
-    if (!isEngineEnabled('parallel')) {
-      engineHealthMap.set('parallel', { engine: 'parallel', label: 'Parallel MCP', status: 'disabled', count: 0, durationMs: 0 });
-      return;
-    }
-    if (page > 1) return;
-    await trackEngine('parallel', 'Parallel MCP', async () => {
-      const innerText = await callMcpSearchTool(
-        'parallel',
-        'https://search.parallel.ai/mcp',
-        parallelKey ? { 'x-api-key': parallelKey } : {},
-        'web_search',
-        {
-          objective: `Search authoritative pages for: ${cleanQ}`,
-          search_queries: [effectiveQuery],
-        },
-        4200
-      );
-      if (!innerText) return 0;
-      const parsed = JSON.parse(innerText);
-      const list = Array.isArray(parsed.results) ? parsed.results.slice(0, 6) : [];
-      let count = 0;
-      for (let i = 0; i < list.length; i++) {
-        const r = list[i];
-        if (!r?.url || !r?.title) continue;
-        const rawExcerpt = Array.isArray(r.excerpts) ? r.excerpts.join(' ') : r.snippet || '';
-        aggregatedResults.push({
-          id: `parallel-${i}-${Date.now()}`,
-          title: decodeHtmlEntities(String(r.title)),
-          url: r.url,
-          displayedUrl: getDisplayUrl(r.url),
-          snippet: cleanMarkdownSnippet(rawExcerpt, 280) || String(r.title),
-          engine: 'parallel',
-          category: 'all',
-          publishedDate: r.publish_date ? String(r.publish_date).slice(0, 10) : undefined,
-          rankPosition: i,
-        });
-        count++;
-      }
-      return count;
-    });
-  };
-
-  const tavilyTask = async () => {
-    if (!isEngineEnabled('tavily')) {
-      engineHealthMap.set('tavily', { engine: 'tavily', label: 'Tavily Keyless', status: 'disabled', count: 0, durationMs: 0 });
-      return;
-    }
-    if (page > 1) return;
-    await trackEngine('tavily', 'Tavily Keyless', async () => {
-      const body: Record<string, any> = {
-        query: effectiveQuery,
-        max_results: 6,
-        search_depth: 'basic',
-      };
-      if (timeRange !== 'all') {
-        body.days = timeRange === 'day' ? 1 : timeRange === 'week' ? 7 : timeRange === 'month' ? 30 : 365;
-      }
-      const res = await fetchWithTimeout(
-        'https://api.tavily.com/search',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(tavilyKey
-              ? { Authorization: `Bearer ${tavilyKey}` }
-              : { 'X-Tavily-Access-Mode': 'keyless' }),
-          },
-          body: JSON.stringify(body),
-        },
-        3800
-      );
-      checkQuotaResponse('tavily', res);
-      if (!res.ok) return 0;
-      const data = await res.json();
-      const list = Array.isArray(data.results) ? data.results.slice(0, 6) : [];
-      let count = 0;
-      for (let i = 0; i < list.length; i++) {
-        const r = list[i];
-        if (!r?.url || !r?.title) continue;
-        aggregatedResults.push({
-          id: `tavily-${i}-${Date.now()}`,
-          title: decodeHtmlEntities(String(r.title)),
-          url: r.url,
-          displayedUrl: getDisplayUrl(r.url),
-          snippet: cleanMarkdownSnippet(String(r.content || r.title), 280),
-          engine: 'tavily',
-          category: 'all',
-          score: typeof r.score === 'number' ? r.score : undefined,
-          rankPosition: i,
-        });
-        count++;
-      }
-      return count;
-    });
-  };
-
-  const firecrawlTask = async () => {
-    if (!isEngineEnabled('firecrawl')) {
-      engineHealthMap.set('firecrawl', { engine: 'firecrawl', label: 'Firecrawl Keyless', status: 'disabled', count: 0, durationMs: 0 });
-      return;
-    }
-    if (page > 1) return;
-    await trackEngine('firecrawl', 'Firecrawl Keyless', async () => {
-      const body: Record<string, any> = {
-        query: effectiveQuery,
-        sources: ['web', 'news'],
-        limit: 5,
-      };
-      if (regionProfile.code !== 'global') {
-        body.location = regionProfile.countryName;
-        body.country = regionProfile.country;
-      }
-      if (timeRange !== 'all') {
-        body.tbs =
-          timeRange === 'day'
-            ? 'qdr:d'
-            : timeRange === 'week'
-            ? 'qdr:w'
-            : timeRange === 'month'
-            ? 'qdr:m'
-            : 'qdr:y';
-      }
-      const res = await fetchWithTimeout(
-        'https://api.firecrawl.dev/v2/search',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(firecrawlKey
-              ? { Authorization: `Bearer ${firecrawlKey}` }
-              : {}),
-          },
-          body: JSON.stringify(body),
-        },
-        4200
-      );
-      checkQuotaResponse('firecrawl', res);
-      if (!res.ok) return 0;
-      const json = await res.json();
-      const webList = Array.isArray(json.data?.web) ? json.data.web : Array.isArray(json.data) ? json.data : [];
-      const newsList = Array.isArray(json.data?.news) ? json.data.news : [];
-      let count = 0;
-      for (let i = 0; i < Math.min(webList.length, 5); i++) {
-        const r = webList[i];
-        if (!r?.url || !r?.title) continue;
-        aggregatedResults.push({
-          id: `firecrawl-${i}-${Date.now()}`,
-          title: decodeHtmlEntities(String(r.title)),
-          url: r.url,
-          displayedUrl: getDisplayUrl(r.url),
-          snippet: cleanMarkdownSnippet(String(r.description || r.markdown || r.title), 280),
-          engine: 'firecrawl',
-          category: 'all',
-          rankPosition: i,
-        });
-        count++;
-      }
-      for (let i = 0; i < Math.min(newsList.length, 3); i++) {
-        const r = newsList[i];
-        if (!r?.url || !r?.title) continue;
-        aggregatedResults.push({
-          id: `firecrawl-n-${i}-${Date.now()}`,
-          title: decodeHtmlEntities(String(r.title)),
-          url: r.url,
-          displayedUrl: getDisplayUrl(r.url),
-          snippet: cleanMarkdownSnippet(String(r.snippet || r.title), 280),
-          engine: 'firecrawl',
-          category: 'all',
-          publishedDate: r.date ? String(r.date) : undefined,
-          rankPosition: i,
-        });
-        if (newsHighlights.length < 5) {
-          newsHighlights.push({
-            id: `fc-hl-${i}-${Date.now()}`,
-            title: decodeHtmlEntities(String(r.title)),
-            url: r.url,
-            displayedUrl: extractDomain(r.url),
-            snippet: cleanMarkdownSnippet(String(r.snippet || r.title), 220),
-            engine: 'firecrawl-news',
-            category: 'news',
-            publishedDate: r.date ? String(r.date) : undefined,
-            author: extractDomain(r.url),
-            thumbnail: r.imageUrl || undefined,
-            rankPosition: i,
           });
-        }
-        count++;
-      }
-      return count;
-    });
-  };
-
-  const freeserpTask = async () => {
-    if (!isEngineEnabled('freeserp')) {
-      engineHealthMap.set('freeserp', { engine: 'freeserp', label: 'FreeSerp', status: 'disabled', count: 0, durationMs: 0 });
-      return;
-    }
-    await trackEngine('freeserp', 'FreeSerp', async () => {
-      const offset = (page - 1) * 6;
-      const fsUrl = `https://freeserp.ai/api.php?index=web&q=${encodeURIComponent(
-        cleanQ
-      )}&size=6&from=${offset}`;
-      const res = await fetchWithTimeout(fsUrl, { headers: { Accept: 'application/json' } }, 3500);
-      checkQuotaResponse('freeserp', res);
-      if (!res.ok) return 0;
-      const data = await res.json();
-      const list = Array.isArray(data.results) ? data.results.slice(0, 6) : [];
-      let count = 0;
-      for (let i = 0; i < list.length; i++) {
-        const r = list[i];
-        if (!r?.url || !r?.title) continue;
-        aggregatedResults.push({
-          id: `freeserp-${page}-${i}-${Date.now()}`,
-          title: decodeHtmlEntities(String(r.title)),
-          url: r.url,
-          displayedUrl: getDisplayUrl(r.url),
-          snippet: cleanMarkdownSnippet(String(r.snippet || r.ai_summary || r.title), 280),
-          engine: 'freeserp',
-          category: 'all',
-          publishedDate: r.published_at ? String(r.published_at).slice(0, 10) : r.crawled_at ? String(r.crawled_at).slice(0, 10) : undefined,
-          rankPosition: i + 1,
-        });
-        count++;
-      }
-      return count;
-    });
-  };
-
-  const keenableTask = async () => {
-    if (!isEngineEnabled('keenable')) {
-      engineHealthMap.set('keenable', { engine: 'keenable', label: 'Keenable', status: 'disabled', count: 0, durationMs: 0 });
-      return;
-    }
-    if (page > 1) return;
-    await trackEngine('keenable', 'Keenable', async () => {
-      const args: Record<string, any> = {
-        query: cleanQ,
-        max_results: 6,
-        output_format: 'json',
-      };
-      if (parsedQuery.site) args.site = parsedQuery.site;
-      if (timeRange !== 'all') {
-        args.published_after =
-          timeRange === 'day' ? '24h' : timeRange === 'week' ? '7d' : timeRange === 'month' ? '1mo' : '1y';
-      }
-      const innerText = await callMcpSearchTool(
-        'keenable',
-        keenableKey
-          ? 'https://api.keenable.ai/mcp'
-          : 'https://api.keenable.ai/mcp-public',
-        keenableKey ? { 'X-API-Key': keenableKey } : {},
-        'search_web_pages',
-        args,
-        3600
+          return docs.length;
+        })
       );
-      if (!innerText) return 0;
-      const parsed = JSON.parse(innerText);
-      const list = Array.isArray(parsed.results) ? parsed.results.slice(0, 6) : [];
-      let count = 0;
-      for (let i = 0; i < list.length; i++) {
-        const r = list[i];
-        if (!r?.url || !r?.title) continue;
-        aggregatedResults.push({
-          id: `keenable-${i}-${Date.now()}`,
-          title: decodeHtmlEntities(String(r.title)),
-          url: r.url,
-          displayedUrl: getDisplayUrl(r.url),
-          snippet: cleanMarkdownSnippet(String(r.snippet || r.description || r.title), 280),
-          engine: 'keenable',
-          category: 'all',
-          publishedDate: r.published_at ? String(r.published_at).slice(0, 10) : undefined,
-          rankPosition: i,
-        });
-        count++;
-      }
-      return count;
-    });
-  };
-
-  const tinyfishTask = async () => {
-    if (!isEngineEnabled('tinyfish')) {
-      engineHealthMap.set('tinyfish', { engine: 'tinyfish', label: 'TinyFish Keyless', status: 'disabled', count: 0, durationMs: 0 });
-      return;
     }
-    await trackEngine('tinyfish', 'TinyFish Keyless', async () => {
-      const args: Record<string, any> = {
-        query: cleanQ,
-        domain_type: effectiveCategory === 'news' ? 'news' : 'web',
-        page: Math.max(0, Math.min(10, page - 1)),
-      };
-      if (regionProfile.code !== 'global') {
-        args.location = regionProfile.country;
-        args.language = regionProfile.lang;
-      }
-      if (parsedQuery.site) args.include_domains = parsedQuery.site;
-      if (timeRange !== 'all') {
-        const mins =
-          timeRange === 'day'
-            ? 1440
-            : timeRange === 'week'
-            ? 10080
-            : timeRange === 'month'
-            ? 43200
-            : 525600;
-        args.recency_minutes = mins;
-      }
 
-      const innerText = await callMcpSearchTool(
-        'tinyfish',
-        'https://agent.tinyfish.ai/mcp',
-        tinyfishKey
-          ? { 'X-API-Key': tinyfishKey }
-          : { 'X-TinyFish-Access-Mode': 'keyless' },
-        'search',
-        args,
-        4000
+    if (isEngineEnabled('youtube', 'videos')) {
+      videoTasks.push(
+        trackEngine('youtube', 'YouTube', async () => {
+          if (page > 1) return 0;
+          const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanQ)}`;
+          const ytRes = await fetchWithTimeout(
+            ytUrl,
+            { headers: { 'User-Agent': BROWSER_UA, 'Accept-Language': 'en-US,en;q=0.9' } },
+            3200
+          );
+          if (!ytRes.ok) return 0;
+          const html = await ytRes.text();
+          const rendererMatches = Array.from(
+            html.matchAll(/"videoRenderer":\{"videoId":"([a-zA-Z0-9_-]{11})"[\s\S]{0,600}?"title":\{"runs":\[\{"text":"([^"]+)"\}/g)
+          );
+          const seenIds = new Set<string>();
+          let idx = 0;
+
+          for (const m of rendererMatches) {
+            const vid = m[1];
+            const vidTitle = m[2]?.replace(/\\u0026/g, '&').replace(/\\"/g, '"');
+            if (!seenIds.has(vid)) {
+              seenIds.add(vid);
+              aggregatedResults.push({
+                id: `yt-${vid}`,
+                title: vidTitle || `${cleanQ} — Video`,
+                url: `https://www.youtube.com/watch?v=${vid}`,
+                displayedUrl: `youtube.com › watch`,
+                snippet: `Watch ${vidTitle || cleanQ} on YouTube (privacy-enhanced embed ready).`,
+                engine: 'youtube',
+                category: 'videos',
+                thumbnail: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+                embedUrl: `https://www.youtube-nocookie.com/embed/${vid}`,
+                duration: 'Video',
+                rankPosition: idx++,
+              });
+              if (seenIds.size >= 10) break;
+            }
+          }
+          return seenIds.size;
+        })
       );
-      if (!innerText) return 0;
-      const parsed = JSON.parse(innerText);
-      const list = Array.isArray(parsed.results) ? parsed.results.slice(0, 6) : [];
-      let count = 0;
-      for (let i = 0; i < list.length; i++) {
-        const r = list[i];
-        if (!r?.url || !r?.title) continue;
-        aggregatedResults.push({
-          id: `tinyfish-${page}-${i}-${Date.now()}`,
-          title: decodeHtmlEntities(String(r.title)),
-          url: r.url,
-          displayedUrl: getDisplayUrl(r.url),
-          snippet: cleanMarkdownSnippet(String(r.snippet || r.title), 280),
-          engine: 'tinyfish',
-          category: 'all',
-          publishedDate: r.date ? String(r.date) : undefined,
-          rankPosition: i,
-        });
-        count++;
-      }
-      return count;
-    });
+    }
+
+    await Promise.allSettled(videoTasks);
   };
 
   // Run tasks for the effective category
@@ -2786,24 +2488,150 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
   } else if (effectiveCategory === 'science') {
     tasks.push(scienceTask());
     if (options.includeConceptOverview !== false) tasks.push(academicConceptTask());
-  } else if (effectiveCategory === 'news') {
-    tasks.push(newsTask());
+  } else if (allowedEngines !== null) {
+    if (isEngineEnabled('wikipedia', 'all')) {
+      tasks.push(wikiTask());
+    }
+    for (const [id] of ALL_MODULAR_ADAPTERS) {
+      if (id === 'grep-app') continue;
+      if (isEngineEnabled(id, 'all')) {
+        const label = getProviderSpec(id)?.label ?? id;
+        const strat = id === 'duckduckgo' ? 'keyless-only' : categoryStrategy;
+        tasks.push(runAdapterWithPolicy(id, label, 'all', strat));
+      }
+    }
+    if (isEngineEnabled('bing-news', 'all') || isEngineEnabled('google-news', 'all')) {
+      tasks.push(newsHighlightsTask());
+    }
+    const codeEngineIds = [
+      'github',
+      'grep-app',
+      'context7',
+      'mdn',
+      'npm',
+      'crates',
+      'pypi',
+      'stackoverflow',
+      'hackernews',
+      'deepwiki',
+      'exa-code',
+      'firecrawl-dev',
+    ];
+    if (codeEngineIds.some((id) => allowedEngines.has(id))) {
+      tasks.push(codeTask());
+    }
+    const scienceEngineIds = [
+      'openalex',
+      'semanticscholar',
+      'openaire',
+      'europepmc',
+      'pubmed',
+      'hal',
+      'crossref',
+      'arxiv',
+      'inspire',
+      'datacite',
+      'core',
+    ];
+    if (scienceEngineIds.some((id) => allowedEngines.has(id))) {
+      tasks.push(scienceTask());
+    }
+    if (allowedEngines.has('openverse') || allowedEngines.has('wikimedia')) {
+      tasks.push(imagesTask());
+    }
+    if (allowedEngines.has('youtube') || allowedEngines.has('internet-archive')) {
+      tasks.push(videosTask());
+    }
   } else {
-    tasks.push(
-      wikiTask(),
-      ddgInstantTask(),
-      ...Object.keys(WEB_ENGINES).map((engine) => coreWebTask(engine as keyof typeof WEB_ENGINES)),
-      marginaliaTask(),
-      exaTask(),
-      parallelTask(),
-      tavilyTask(),
-      firecrawlTask(),
-      freeserpTask(),
-      keenableTask(),
-      tinyfishTask(),
-      newsTask(),
-      codeTask()
-    );
+    const allAiPool = profile.categories.all.aiPool;
+    const slot1Promise =
+      page === 1 && (allAiPool?.slots ?? 0) > 0
+        ? runAiPool(allAiPool, 'all')
+        : Promise.resolve({ providerId: null, count: 0 });
+
+    const ddgWasCoolingAtStart = isCooldownActive('duckduckgo', 'keyless');
+    const ddgWithSubstituteTask = (async () => {
+      let ddgCount = 0;
+      if (isEngineEnabled('duckduckgo', 'all')) {
+        await runAdapterWithPolicy('duckduckgo', 'DuckDuckGo', 'all', 'keyless-only');
+        ddgCount = engineHealthMap.get('duckduckgo')?.count ?? 0;
+      }
+      const ddgFailed =
+        !isEngineEnabled('duckduckgo', 'all') ||
+        ddgCount < 3 ||
+        engineHealthMap.get('duckduckgo')?.status === 'cooldown';
+
+      if (
+        !ddgWasCoolingAtStart &&
+        ddgFailed &&
+        page === 1 &&
+        (allAiPool?.slots ?? 0) > 0 &&
+        allAiPool?.expandOnCoreFailure &&
+        allAiPool.coreFailureSubstitute &&
+        4500 - (Date.now() - startTime) >= 1500
+      ) {
+        const slot1Res = await slot1Promise;
+        const exclude = new Set<string>(slot1Res.providerId ? [slot1Res.providerId] : []);
+        if (!exclude.has(allAiPool.coreFailureSubstitute)) {
+          const subChain = [allAiPool.coreFailureSubstitute];
+          await runAiPool(
+            {
+              ...allAiPool,
+              tier1Chain: subChain,
+              tier2Chain: subChain,
+              selectionMode: 'priority',
+              maxTier1Attempts: 1,
+              maxTier2Attempts: 1,
+            },
+            'all',
+            {},
+            exclude
+          );
+        }
+      }
+    })();
+
+    const immediateSubstituteTask =
+      ddgWasCoolingAtStart &&
+      page === 1 &&
+      (allAiPool?.slots ?? 0) > 0 &&
+      allAiPool?.expandOnCoreFailure &&
+      allAiPool.coreFailureSubstitute
+        ? (async () => {
+            const slot1Primary = allAiPool.tier1Chain[0];
+            const exclude = new Set<string>(slot1Primary ? [slot1Primary] : []);
+            if (exclude.has(allAiPool.coreFailureSubstitute!)) return;
+            const subChain = [allAiPool.coreFailureSubstitute!];
+            await runAiPool(
+              {
+                ...allAiPool,
+                tier1Chain: subChain,
+                tier2Chain: subChain,
+                selectionMode: 'priority',
+                maxTier1Attempts: 1,
+                maxTier2Attempts: 1,
+              },
+              'all',
+              {},
+              exclude
+            );
+          })()
+        : Promise.resolve();
+
+    if (isEngineEnabled('wikipedia', 'all')) {
+      tasks.push(wikiTask());
+    }
+    tasks.push(ddgWithSubstituteTask, immediateSubstituteTask);
+    if (isEngineEnabled('marginalia', 'all')) {
+      tasks.push(runAdapterWithPolicy('marginalia', 'Marginalia', 'all', categoryStrategy));
+    }
+    tasks.push(slot1Promise.then(() => undefined));
+    if (page === 1) {
+      tasks.push(newsHighlightsTask());
+    }
+    if (Boolean(profile.categories.all.intentGating) && searchIntent.isCode) {
+      tasks.push(codeTask());
+    }
     if (searchIntent.isScience) {
       tasks.push(scienceTask());
     }
@@ -2811,8 +2639,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
 
   await Promise.allSettled(tasks);
   const finalResponse = buildSnapshot(true);
-  if (!hasUserOverrides) {
-    setCachedSearchResponse(cacheKey, finalResponse);
-  }
+  const writeKey = usedKeyedProvenance && keyedCacheKey ? keyedCacheKey : keylessCacheKey;
+  setCachedSearchResponse(writeKey, finalResponse);
   return finalResponse;
 }

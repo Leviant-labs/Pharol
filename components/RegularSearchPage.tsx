@@ -32,6 +32,7 @@ import {
 import { AdvancedSearchPanel } from './AdvancedSearchPanel';
 import { ReaderModeModal } from './ReaderModeModal';
 import { UnifiedAnswerBox } from './UnifiedAnswerBox';
+import { OpticalGlassPane, OpticalAperture } from './OpticalGlassPane';
 
 interface RegularSearchPageProps {
   searchResponse: SearchResponse | null;
@@ -50,8 +51,11 @@ interface RegularSearchPageProps {
   isAdvancedOpen: boolean;
   onToggleAdvanced: () => void;
   onCloseAdvanced: () => void;
-  activeEngines: string[];
-  onToggleEngine: (eng: string) => void;
+  defaultEngines: string[];
+  ephemeralEngines: string[] | null;
+  onToggleEphemeralEngine: (eng: string) => void;
+  onResetEphemeralEngines: () => void;
+  onSaveEnginesAsDefault: (engines: string[]) => Promise<void> | void;
   timeRange: TimeRange;
   onChangeTimeRange: (range: TimeRange) => void;
   hasMore: boolean;
@@ -78,8 +82,11 @@ export function RegularSearchPage({
   isAdvancedOpen,
   onToggleAdvanced,
   onCloseAdvanced,
-  activeEngines,
-  onToggleEngine,
+  defaultEngines,
+  ephemeralEngines,
+  onToggleEphemeralEngine,
+  onResetEphemeralEngines,
+  onSaveEnginesAsDefault,
   timeRange,
   onChangeTimeRange,
   hasMore,
@@ -237,15 +244,15 @@ export function RegularSearchPage({
   };
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+    <div className="mx-auto max-w-7xl px-5 py-7 sm:px-8">
       {/* Search Bar Header */}
-      <div className="mb-6">
+      <div className="mb-7">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             onSearch(query);
           }}
-          className="flex items-center gap-2 max-w-4xl"
+          className="flex items-center gap-2.5 max-w-4xl"
         >
           <div className="relative flex-1">
             <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-neutral-400">
@@ -258,7 +265,7 @@ export function RegularSearchPage({
               onChange={(e) => onUpdateQuery(e.target.value)}
               placeholder="Search, use operators (site:, filetype:), or !bangs (!gh, !docs, !deepwiki, !pkg, !arxiv, !dataset)..."
               aria-label="Search query"
-              className="w-full rounded-full pharol-glass-inset py-2.5 pl-10 pr-14 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-white/50 focus:outline-none focus:ring-2 focus:ring-sky-500/20 dark:text-neutral-100 dark:placeholder:text-neutral-400 dark:focus:border-white/40 dark:focus:ring-sky-400/20 transition-colors"
+              className="w-full squircle-md pharol-liquid-dock py-2 pl-10 pr-14 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-sky-400/35 focus:outline-none focus:ring-2 focus:ring-sky-400/15 dark:text-[#eef3f8] dark:placeholder:text-neutral-400 dark:focus:border-sky-300/25 dark:focus:ring-sky-400/15 transition-colors"
             />
             {query && (
               <button
@@ -276,35 +283,35 @@ export function RegularSearchPage({
             onClick={onToggleAdvanced}
             aria-expanded={isAdvancedOpen}
             aria-label="Toggle advanced search options"
-            className={`flex items-center gap-1.5 rounded-full pharol-glass-chip px-4 py-2.5 text-xs font-medium shrink-0 whitespace-nowrap ${
+            className={`flex items-center gap-1.5 squircle-md pharol-glass-chip px-3.5 py-2 text-sm font-medium shrink-0 whitespace-nowrap ${
               isAdvancedOpen
-                ? 'ring-1 ring-neutral-900/35 text-neutral-950 dark:ring-white/50 dark:text-white'
+                ? 'ring-1 ring-neutral-900/20 text-neutral-950 dark:ring-sky-300/25 dark:text-white'
                 : 'text-neutral-700 dark:text-neutral-100'
             }`}
           >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <SlidersHorizontal className="h-4 w-4" />
             <span className="hidden sm:inline">Filters</span>
           </button>
 
           <button
             type="submit"
-            className="rounded-full pharol-liquid-btn px-5 py-2.5 text-xs font-medium shrink-0 whitespace-nowrap"
+            className="squircle-md pharol-liquid-btn px-5 py-2 text-sm font-medium shrink-0 whitespace-nowrap"
           >
             Search
           </button>
         </form>
 
         {searchResponse && (
-          <div className="flex items-center justify-between gap-4 text-xs text-neutral-500 dark:text-neutral-400 mt-2.5 px-0.5 max-w-4xl">
+          <div className="flex items-center justify-between gap-4 text-[0.8125rem] text-neutral-500 dark:text-neutral-400 mt-3 px-0.5 max-w-4xl">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="tabular-nums font-mono text-[11px] shrink-0">
+              <span className="tabular-nums font-mono text-xs shrink-0">
                 {searchResponse.totalResults} results ·{' '}
                 {searchResponse.cacheHit ? `cached · ${searchResponse.timeTakenMs} ms` : `${searchResponse.timeTakenMs} ms`}
               </span>
               {timeRange !== 'all' && (
                 <>
                   <span aria-hidden="true" className="shrink-0">·</span>
-                  <span className="font-mono text-[11px] text-neutral-700 dark:text-neutral-200 shrink-0">
+                  <span className="font-mono text-xs text-neutral-700 dark:text-neutral-200 shrink-0">
                     {timeRangeLabels[timeRange]}
                   </span>
                 </>
@@ -312,13 +319,13 @@ export function RegularSearchPage({
               {searchResponse.enginesUsed.length > 0 && (
                 <>
                   <span aria-hidden="true" className="shrink-0 hidden sm:inline">·</span>
-                  <span className="truncate text-[11px] hidden sm:inline">
+                  <span className="truncate text-xs hidden sm:inline">
                     {searchResponse.enginesUsed.join(', ')}
                   </span>
                 </>
               )}
             </div>
-            <span className="hidden md:inline shrink-0 font-mono text-[11px] text-neutral-400">
+            <span className="hidden md:inline shrink-0 font-mono text-xs text-neutral-400">
               j/k navigate · r preview · / search
             </span>
           </div>
@@ -331,110 +338,94 @@ export function RegularSearchPage({
         query={query}
         onUpdateQuery={onUpdateQuery}
         onApplyAndSearch={() => onSearch(query)}
-        activeEngines={activeEngines}
-        onToggleEngine={onToggleEngine}
+        defaultEngines={defaultEngines}
+        ephemeralEngines={ephemeralEngines}
+        onToggleEphemeralEngine={onToggleEphemeralEngine}
+        onResetEphemeralEngines={onResetEphemeralEngines}
+        onSaveEnginesAsDefault={onSaveEnginesAsDefault}
         timeRange={timeRange}
         onChangeTimeRange={onChangeTimeRange}
         engineHealth={searchResponse?.engineHealth}
       />
 
       {/* Main 2-Column Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
-        <main className="lg:col-span-8" aria-label="Search Results">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        <main className="lg:col-span-7 xl:col-span-8" aria-label="Search Results">
           {/* Zero-Hop Deterministic Utility Card (Calculator / Converter / Clock / Color / Dev) */}
           {searchResponse?.instantAnswer?.kind &&
             searchResponse.instantAnswer.kind !== 'encyclopedia' && (
-              <section
+              <OpticalGlassPane
+                as="section"
+                iridescent
                 aria-label={searchResponse.instantAnswer.source}
-                className="relative mb-6 rounded-3xl pharol-liquid-glass pharol-liquid-iridescent px-5 py-4 flex items-center justify-between gap-4"
+                className="mb-6 p-4 sm:p-5"
               >
-                <div className="flex items-start gap-3.5 min-w-0">
-                  <div className="mt-0.5 rounded-xl pharol-glass-chip p-2 text-neutral-700 dark:text-neutral-200 shrink-0">
+                <div className="flex items-center justify-between gap-3 mb-3">
+                  <div className="flex items-center gap-2 text-xs font-medium text-neutral-600 dark:text-neutral-300">
                     {searchResponse.instantAnswer.kind === 'calculator' ? (
-                      <Calculator className="h-4 w-4" />
+                      <Calculator className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
                     ) : searchResponse.instantAnswer.kind === 'converter' ? (
-                      <ArrowLeftRight className="h-4 w-4" />
+                      <ArrowLeftRight className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
                     ) : searchResponse.instantAnswer.kind === 'timezone' ? (
-                      <Clock className="h-4 w-4" />
+                      <Clock className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
                     ) : searchResponse.instantAnswer.kind === 'color' ? (
-                      <Palette className="h-4 w-4" />
+                      <Palette className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
                     ) : (
-                      <Terminal className="h-4 w-4" />
+                      <Terminal className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
                     )}
-                  </div>
-                  <div className="min-w-0 text-left">
-                    <div className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+                    <span>
                       {searchResponse.instantAnswer.source}
                       {searchResponse.instantAnswer.heading
                         ? ` · ${searchResponse.instantAnswer.heading}`
                         : ''}
-                    </div>
-                    <div className="mt-0.5 text-xl font-bold tracking-tight text-neutral-950 dark:text-white font-mono break-all">
-                      {searchResponse.instantAnswer.text}
-                    </div>
-                    {searchResponse.instantAnswer.detail && (
-                      <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400 truncate">
-                        {searchResponse.instantAnswer.detail}
-                      </div>
-                    )}
+                    </span>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyLink(searchResponse.instantAnswer!.text, 'instant-util')}
+                    className="inline-flex items-center gap-1.5 squircle-xs pharol-glass-chip px-3 py-1 text-xs font-medium text-neutral-700 dark:text-neutral-200 shrink-0"
+                    aria-label="Copy utility result"
+                  >
+                    {copiedId === 'instant-util' ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleCopyLink(searchResponse.instantAnswer!.text, 'instant-util')}
-                  className="inline-flex items-center gap-1.5 rounded-xl pharol-glass-chip px-3 py-1.5 text-xs font-medium text-neutral-700 dark:text-neutral-200 shrink-0"
-                  aria-label="Copy utility result"
-                >
-                  {copiedId === 'instant-util' ? (
-                    <>
-                      <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                      <span>Copied</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5" />
-                      <span>Copy</span>
-                    </>
-                  )}
-                </button>
-              </section>
-            )}
 
-          {/* Unified AI Answer Box */}
-          {!loading && results.length > 0 && (
-            <UnifiedAnswerBox
-              answer={unifiedAnswer}
-              loading={answerLoading}
-              onRegenerate={onRegenerateAnswer}
-              onCiteClick={handleCiteClick}
-              followUpTurns={followUpTurns}
-              followUpLoading={followUpLoading}
-              onAskFollowUp={onAskFollowUp}
-              onPreviewCitation={(cite) =>
-                setActiveReaderResult({
-                  id: `cite-${cite.url}`,
-                  title: cite.title,
-                  url: cite.url,
-                  displayedUrl: cite.domain,
-                  snippet: '',
-                  engine: 'source',
-                  category: 'all',
-                })
-              }
-            />
-          )}
+                <OpticalAperture density="display" className="px-4 py-3.5 text-left">
+                  <div className="text-xl sm:text-2xl font-bold tracking-tight text-neutral-950 dark:text-white font-mono break-all">
+                    {searchResponse.instantAnswer.text}
+                  </div>
+                  {searchResponse.instantAnswer.detail && (
+                    <div className="mt-1 text-xs text-neutral-600 dark:text-neutral-300 truncate">
+                      {searchResponse.instantAnswer.detail}
+                    </div>
+                  )}
+                </OpticalAperture>
+              </OpticalGlassPane>
+            )}
 
           {/* Cross-Vertical Intent Sections (`Docs, Wikis & Repositories` / `Scholarly Literature`) */}
           {!loading &&
             searchResponse?.intentSections &&
             searchResponse.intentSections.length > 0 &&
             searchResponse.intentSections.map((strip) => (
-              <section
+              <OpticalGlassPane
+                as="section"
+                iridescent
                 key={strip.id}
                 aria-label={strip.title}
-                className="mb-6 rounded-3xl pharol-liquid-glass pharol-liquid-iridescent p-4 sm:p-5 text-left"
+                className="mb-6 p-5 sm:p-6 text-left"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-neutral-900/10 dark:border-white/12">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5">
                   <div className="flex items-center gap-2 text-xs">
                     {strip.category === 'code' ? (
                       <Code2 className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0" />
@@ -453,7 +444,7 @@ export function RegularSearchPage({
                     <button
                       type="button"
                       onClick={() => onSelectCategory(strip.category)}
-                      className="inline-flex items-center gap-1 rounded-full pharol-glass-chip px-3 py-1 text-[11px] font-medium text-neutral-800 dark:text-neutral-100"
+                      className="inline-flex items-center gap-1 squircle-xs pharol-glass-chip px-3 py-1 text-[11px] font-medium text-neutral-800 dark:text-neutral-100"
                     >
                       <span>View all in {strip.category === 'code' ? 'Code' : 'Science'}</span>
                       <ArrowRight className="h-3 w-3" />
@@ -461,11 +452,12 @@ export function RegularSearchPage({
                   )}
                 </div>
 
-                <div className="pt-3 grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   {strip.items.slice(0, 3).map((item) => (
-                    <div
+                    <OpticalAperture
                       key={item.id}
-                      className="rounded-2xl pharol-glass-inset p-3 flex flex-col justify-between gap-2"
+                      density="text"
+                      className="p-3.5 flex flex-col justify-between gap-2"
                     >
                       <div>
                         <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-neutral-500 dark:text-neutral-400 mb-1">
@@ -488,7 +480,7 @@ export function RegularSearchPage({
                         <button
                           type="button"
                           onClick={() => setActiveReaderResult(item)}
-                          className="font-medium text-neutral-800 hover:underline dark:text-neutral-200"
+                          className="font-medium text-neutral-800 hover:underline dark:text-sky-300/90"
                         >
                           Preview
                         </button>
@@ -502,14 +494,14 @@ export function RegularSearchPage({
                           <ExternalLink className="h-2.5 w-2.5" />
                         </a>
                       </div>
-                    </div>
+                    </OpticalAperture>
                   ))}
                 </div>
-              </section>
+              </OpticalGlassPane>
             ))}
 
           {loading ? (
-            <div className="rounded-3xl pharol-liquid-glass px-5 sm:px-6 py-2 divide-y divide-neutral-900/10 dark:divide-white/12">
+            <OpticalGlassPane className="px-5 sm:px-7 py-3">
               {[1, 2, 3, 4, 5].map((n) => (
                 <div key={n} className="py-5 animate-pulse space-y-2.5">
                   <div className="h-3 w-48 rounded bg-neutral-900/10 dark:bg-white/10" />
@@ -518,10 +510,11 @@ export function RegularSearchPage({
                   <div className="h-3.5 w-5/6 rounded bg-neutral-900/10 dark:bg-white/10" />
                 </div>
               ))}
-            </div>
+            </OpticalGlassPane>
           ) : results.length > 0 ? (
             <>
-              <div className="rounded-3xl pharol-liquid-glass px-5 sm:px-6 py-2 divide-y divide-neutral-900/10 dark:divide-white/12">
+              <OpticalGlassPane className="px-4 sm:px-6 py-3">
+                <div className="space-y-1">
                 {results.map((result, idx) => {
                   const bookmarked = isBookmarked(result.url);
                   const isHighlighted = highlightedUrl === result.url;
@@ -532,18 +525,18 @@ export function RegularSearchPage({
                       data-result-url={result.url}
                       data-result-index={idx}
                       onClick={() => setFocusedIndex(idx)}
-                      className={`group py-5 transition-colors text-left ${
+                      className={`group rounded-2xl px-3.5 py-4 transition-colors text-left ${
                         isHighlighted || isFocused
-                          ? 'bg-white/50 dark:bg-white/10 -mx-3 px-3 rounded-2xl ring-1 ring-neutral-900/15 dark:ring-white/25'
-                          : ''
+                          ? 'bg-white/55 dark:bg-white/[0.07] ring-1 ring-sky-500/25 dark:ring-sky-400/30'
+                          : 'hover:bg-neutral-900/[0.035] dark:hover:bg-white/[0.035]'
                       }`}
                     >
                       {/* Quiet unboxed metadata line */}
-                      <div className="flex items-center justify-between gap-3 text-xs text-neutral-500 dark:text-neutral-400 mb-1">
-                        <span className="truncate font-mono text-[11px]">
+                      <div className="flex items-center justify-between gap-3 text-[0.8125rem] text-neutral-500 dark:text-neutral-400 mb-1.5">
+                        <span className="truncate font-mono text-xs">
                           {result.displayedUrl}
                         </span>
-                        <div className="flex items-center gap-1.5 shrink-0 text-[11px] text-neutral-400">
+                        <div className="flex items-center gap-1.5 shrink-0 text-xs text-neutral-400">
                           <span>{result.engine}</span>
                           {result.publishedDate && (
                             <>
@@ -557,7 +550,7 @@ export function RegularSearchPage({
                       <div className="flex items-start justify-between gap-4">
                         <div className="min-w-0 flex-1">
                           {/* Title */}
-                          <h3 className="text-[17px] font-semibold text-neutral-950 dark:text-neutral-100 leading-snug">
+                          <h3 className="text-[1.1875rem] font-semibold text-neutral-950 dark:text-neutral-100 leading-snug">
                             <a
                               data-result-link="true"
                               href={result.url}
@@ -570,7 +563,7 @@ export function RegularSearchPage({
                           </h3>
 
                           {/* Snippet */}
-                          <p className="mt-1.5 text-sm text-neutral-600 dark:text-neutral-300 leading-relaxed line-clamp-3">
+                          <p className="mt-1.5 text-[0.9375rem] text-neutral-600 dark:text-neutral-300 leading-[1.6] [text-wrap:pretty] line-clamp-3">
                             {result.snippet}
                           </p>
                         </div>
@@ -602,11 +595,11 @@ export function RegularSearchPage({
                         )}
                       </div>
 
-                    {/* Quiet inline actions */}
-                    <div className="mt-2.5 flex items-center gap-4 text-xs text-neutral-500 dark:text-neutral-400">
+                    {/* Quiet inline actions (progressive hover disclosure on desktop, touch-safe on mobile) */}
+                    <div className="mt-3 flex items-center gap-4 text-[0.8125rem] text-neutral-500 dark:text-neutral-400">
                       <button
                         onClick={() => setActiveReaderResult(result)}
-                        className="inline-flex items-center gap-1 font-medium text-neutral-800 hover:text-neutral-950 hover:underline dark:text-neutral-200 dark:hover:text-white transition-colors"
+                        className="inline-flex items-center gap-1.5 font-medium text-neutral-800 hover:text-neutral-950 hover:underline dark:text-neutral-200 dark:hover:text-white transition-colors"
                       >
                         <BookOpen className="h-3.5 w-3.5" />
                         <span>Read Preview</span>
@@ -614,8 +607,10 @@ export function RegularSearchPage({
 
                       <button
                         onClick={() => onToggleBookmark(result)}
-                        className={`inline-flex items-center gap-1 hover:text-neutral-900 dark:hover:text-white transition-colors ${
-                          bookmarked ? 'font-medium text-neutral-950 dark:text-white' : ''
+                        className={`inline-flex items-center gap-1.5 hover:text-neutral-900 dark:hover:text-white transition-all ${
+                          bookmarked
+                            ? 'font-medium text-neutral-950 dark:text-white opacity-100'
+                            : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-sm:opacity-100 [@media(hover:none)]:opacity-100'
                         }`}
                       >
                         <Bookmark
@@ -626,7 +621,7 @@ export function RegularSearchPage({
 
                       <button
                         onClick={() => handleCopyLink(result.url, result.id)}
-                        className="inline-flex items-center gap-1 hover:text-neutral-900 dark:hover:text-white transition-colors"
+                        className="inline-flex items-center gap-1.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-sm:opacity-100 [@media(hover:none)]:opacity-100 hover:text-neutral-900 dark:hover:text-white transition-all"
                       >
                         {copiedId === result.id ? (
                           <>
@@ -645,16 +640,17 @@ export function RegularSearchPage({
                         href={result.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="ml-auto inline-flex items-center gap-1 text-[11px] hover:underline hover:text-neutral-900 dark:hover:text-neutral-200"
+                        className="ml-auto inline-flex items-center gap-1 text-xs opacity-60 group-hover:opacity-100 max-sm:opacity-100 [@media(hover:none)]:opacity-100 hover:underline hover:text-neutral-900 dark:hover:text-neutral-200 transition-opacity"
                       >
                         <span>Open</span>
-                        <ExternalLink className="h-3 w-3" />
+                        <ExternalLink className="h-3.5 w-3.5" />
                       </a>
                     </div>
                   </article>
                   );
                 })}
-              </div>
+                </div>
+              </OpticalGlassPane>
 
               {hasMore && (
                 <div className="pt-6 pb-2 flex justify-center">
@@ -662,7 +658,7 @@ export function RegularSearchPage({
                     type="button"
                     onClick={onLoadMore}
                     disabled={loadingMore}
-                    className="inline-flex items-center gap-2 rounded-full pharol-glass-chip px-5 py-2.5 text-xs font-medium text-neutral-800 disabled:opacity-60 dark:text-neutral-100"
+                    className="inline-flex items-center gap-2 squircle-sm pharol-glass-chip px-5 py-2.5 text-xs font-medium text-neutral-800 disabled:opacity-60 dark:text-neutral-100"
                   >
                     <ChevronDown className="h-3.5 w-3.5" />
                     <span>{loadingMore ? 'Loading more results...' : 'Load More Results'}</span>
@@ -671,9 +667,10 @@ export function RegularSearchPage({
               )}
 
               {searchResponse?.relatedTopics && searchResponse.relatedTopics.length > 0 && (
-                <section
+                <OpticalGlassPane
+                  as="section"
                   aria-label="Related Searches"
-                  className="mt-7 rounded-3xl pharol-liquid-glass p-5 text-left"
+                  className="mt-7 p-5 sm:p-6 text-left"
                 >
                   <div className="text-xs font-semibold text-neutral-600 dark:text-neutral-300 mb-3">
                     Related Searches
@@ -687,33 +684,56 @@ export function RegularSearchPage({
                           onUpdateQuery(topic);
                           onSearch(topic);
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-full pharol-glass-chip px-3.5 py-1.5 text-xs font-medium text-neutral-800 hover:text-neutral-950 dark:text-neutral-100 dark:hover:text-white"
+                        className="inline-flex items-center gap-1.5 squircle-sm pharol-glass-chip px-3.5 py-1.5 text-xs font-medium text-neutral-800 hover:text-neutral-950 dark:text-neutral-100 dark:hover:text-white"
                       >
                         <Search className="h-3 w-3 text-neutral-400 shrink-0" />
                         <span>{topic}</span>
                       </button>
                     ))}
                   </div>
-                </section>
+                </OpticalGlassPane>
               )}
             </>
           ) : (
-            <div className="rounded-3xl pharol-liquid-glass p-10 text-center">
+            <OpticalGlassPane className="p-10 text-center">
               <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
                 No matching results found
               </p>
               <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
                 Try broader keywords or adjust your active filters.
               </p>
-            </div>
+            </OpticalGlassPane>
           )}
         </main>
 
-        {/* Right Rail: Encyclopedia Knowledge + News Highlights */}
-        <aside className="lg:col-span-4 space-y-6" aria-label="Knowledge and News Highlights">
+        {/* Right Rail: Unified AI Answer (top) + Encyclopedia Knowledge + News Highlights */}
+        <aside className="lg:col-span-5 xl:col-span-4 space-y-6" aria-label="Unified Answer, Knowledge and News Highlights">
+          {!loading && results.length > 0 && (
+            <UnifiedAnswerBox
+              answer={unifiedAnswer}
+              loading={answerLoading}
+              onRegenerate={onRegenerateAnswer}
+              onCiteClick={handleCiteClick}
+              followUpTurns={followUpTurns}
+              followUpLoading={followUpLoading}
+              onAskFollowUp={onAskFollowUp}
+              onPreviewCitation={(cite) =>
+                setActiveReaderResult({
+                  id: `cite-${cite.url}`,
+                  title: cite.title,
+                  url: cite.url,
+                  displayedUrl: cite.domain,
+                  snippet: '',
+                  engine: 'source',
+                  category: 'all',
+                })
+              }
+            />
+          )}
+
           {knowledge && (
-            <div className="relative rounded-3xl pharol-liquid-glass pharol-liquid-iridescent p-5">
-              <div className="flex items-center justify-between pb-3 border-b border-neutral-900/10 dark:border-white/10 text-xs">
+            <OpticalGlassPane iridescent className="p-5 sm:p-6">
+              <div className="flex items-center justify-between pb-3 text-xs">
                 <div className="flex items-center gap-2 font-semibold text-neutral-900 dark:text-neutral-100">
                   <BookOpen className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-400" />
                   <span>{knowledge.source || 'Encyclopedia'}</span>
@@ -729,7 +749,7 @@ export function RegularSearchPage({
                 </a>
               </div>
 
-              <div className="pt-3.5 text-left">
+              <div className="text-left">
                 {activeKbImage && (
                   <div className="mb-3.5 space-y-2">
                     <div className="overflow-hidden rounded-xl border border-neutral-900/10 dark:border-white/10 bg-white/45 dark:bg-black/25">
@@ -787,51 +807,55 @@ export function RegularSearchPage({
                   </div>
                 )}
 
-                <h4 className="text-base font-semibold text-neutral-950 dark:text-white">
+                <h4 className="text-lg font-semibold text-neutral-950 dark:text-white">
                   {knowledge.title}
                 </h4>
 
                 {knowledge.subtitle && (
-                  <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+                  <div className="text-sm text-neutral-500 dark:text-neutral-400 mt-0.5">
                     {knowledge.subtitle}
                   </div>
                 )}
 
-                {knowledge.extract && (
-                  <div className="mt-2.5">
-                    <p
-                      className={`text-xs sm:text-[13px] text-neutral-700 dark:text-neutral-200 leading-relaxed ${
-                        isKbExtractExpanded ? '' : 'line-clamp-6'
-                      }`}
-                    >
-                      {knowledge.extract}
-                    </p>
-                    {knowledge.extract.length > 260 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setKbExpanded(isKbExtractExpanded ? null : knowledge.title)
-                        }
-                        className="mt-1 text-[11px] font-medium text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white"
-                      >
-                        {isKbExtractExpanded ? 'Show less' : 'Read more'}
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {knowledge.attributes && knowledge.attributes.length > 0 && (
-                  <div className="mt-3 space-y-1.5 border-t border-neutral-900/10 pt-3 dark:border-white/10 text-xs">
-                    {knowledge.attributes.map((attr, idx) => (
-                      <div key={idx} className="flex justify-between gap-2 text-neutral-500 dark:text-neutral-400">
-                        <span className="font-medium text-neutral-700 dark:text-neutral-300">{attr.label}</span>
-                        <span className="truncate">{attr.value}</span>
+                {(knowledge.extract || (knowledge.attributes && knowledge.attributes.length > 0)) && (
+                  <OpticalAperture density="text" className="mt-3.5 p-4">
+                    {knowledge.extract && (
+                      <div>
+                        <p
+                          className={`text-sm text-neutral-700 dark:text-neutral-200 leading-[1.6] [text-wrap:pretty] ${
+                            isKbExtractExpanded ? '' : 'line-clamp-6'
+                          }`}
+                        >
+                          {knowledge.extract}
+                        </p>
+                        {knowledge.extract.length > 260 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setKbExpanded(isKbExtractExpanded ? null : knowledge.title)
+                            }
+                            className="mt-2 text-xs font-medium text-neutral-500 hover:text-neutral-900 dark:text-sky-300/90 dark:hover:text-sky-200"
+                          >
+                            {isKbExtractExpanded ? 'Show less' : 'Read more'}
+                          </button>
+                        )}
                       </div>
-                    ))}
-                  </div>
+                    )}
+
+                    {knowledge.attributes && knowledge.attributes.length > 0 && (
+                      <div className="mt-3.5 space-y-2 border-t border-neutral-900/10 pt-3.5 dark:border-white/[0.08] text-[0.8125rem]">
+                        {knowledge.attributes.map((attr, idx) => (
+                          <div key={idx} className="flex justify-between gap-2 text-neutral-500 dark:text-neutral-400">
+                            <span className="font-medium text-neutral-700 dark:text-neutral-300">{attr.label}</span>
+                            <span className="truncate">{attr.value}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </OpticalAperture>
                 )}
 
-                <div className="mt-4 pt-3 border-t border-neutral-900/10 dark:border-white/10 flex items-center justify-between text-xs">
+                <div className="mt-4 pt-2 flex items-center justify-between text-[0.8125rem]">
                   <button
                     onClick={() =>
                       setActiveReaderResult({
@@ -845,9 +869,9 @@ export function RegularSearchPage({
                         thumbnail: activeKbImage || knowledge.thumbnail,
                       })
                     }
-                    className="inline-flex items-center gap-1 font-medium text-neutral-900 hover:underline dark:text-neutral-100"
+                    className="inline-flex items-center gap-1.5 font-medium text-neutral-900 hover:underline dark:text-neutral-100"
                   >
-                    <BookOpen className="h-3.5 w-3.5" />
+                    <BookOpen className="h-4 w-4" />
                     <span>Read Full Entry</span>
                   </button>
                   <a
@@ -860,30 +884,33 @@ export function RegularSearchPage({
                   </a>
                 </div>
               </div>
-            </div>
+            </OpticalGlassPane>
           )}
 
           {news && news.length > 0 && (
-            <div className="rounded-3xl pharol-liquid-glass p-5">
-              <div className="flex items-center gap-2 pb-3 border-b border-neutral-900/10 dark:border-white/10 text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-                <Newspaper className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-400" />
+            <OpticalGlassPane className="p-6">
+              <div className="flex items-center gap-2 pb-3.5 text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                <Newspaper className="h-4 w-4 text-neutral-500 dark:text-neutral-400" />
                 <span>Recent Coverage</span>
               </div>
 
-              <div className="pt-3 divide-y divide-neutral-900/10 dark:divide-white/10">
+              <div className="space-y-1.5">
                 {news.slice(0, 4).map((item, idx) => {
                   const hasThumb = Boolean(item.thumbnail) && !failedImages[item.thumbnail!];
                   const showSnippet =
                     item.snippet &&
                     item.snippet.trim().toLowerCase() !== item.title.trim().toLowerCase();
                   return (
-                    <div key={item.id || idx} className={`${idx > 0 ? 'pt-3' : ''} pb-3 last:pb-0 text-left`}>
-                      <div className="flex items-start gap-2.5">
+                    <div
+                      key={item.id || idx}
+                      className="rounded-xl px-3 py-2.5 -mx-3 text-left transition-colors hover:bg-neutral-900/[0.04] dark:hover:bg-white/[0.04]"
+                    >
+                      <div className="flex items-start gap-3">
                         {hasThumb && (
                           <button
                             type="button"
                             onClick={() => setActiveReaderResult(item)}
-                            className="shrink-0 mt-0.5 h-12 w-14 overflow-hidden rounded-lg border border-neutral-900/10 dark:border-white/10 bg-white/40 dark:bg-black/25"
+                            className="shrink-0 mt-0.5 h-13 w-15 overflow-hidden rounded-lg border border-neutral-900/10 dark:border-white/10 bg-white/40 dark:bg-black/25"
                             aria-label={`Preview ${item.title}`}
                           >
                             <img
@@ -904,19 +931,19 @@ export function RegularSearchPage({
                           <button
                             type="button"
                             onClick={() => setActiveReaderResult(item)}
-                            className="text-left text-xs font-medium text-neutral-900 hover:underline dark:text-neutral-100 line-clamp-2 leading-snug"
+                            className="text-left text-sm font-medium text-neutral-900 hover:underline dark:text-neutral-100 line-clamp-2 leading-snug"
                           >
                             {item.title}
                           </button>
                           {showSnippet && (
-                            <p className="mt-1 text-[11px] text-neutral-600 dark:text-neutral-400 line-clamp-2 leading-snug">
+                            <p className="mt-1 text-[0.8125rem] text-neutral-600 dark:text-neutral-400 line-clamp-2 leading-snug">
                               {item.snippet}
                             </p>
                           )}
                         </div>
                       </div>
-                      <div className="mt-1.5 flex items-center justify-between text-[11px] text-neutral-500 dark:text-neutral-400">
-                        <span className="truncate max-w-[140px]">{item.displayedUrl}</span>
+                      <div className="mt-1.5 flex items-center justify-between text-xs text-neutral-500 dark:text-neutral-400">
+                        <span className="truncate max-w-[150px]">{item.displayedUrl}</span>
                         <div className="flex items-center gap-2 shrink-0">
                           {item.publishedDate && <span>{item.publishedDate}</span>}
                           <a
@@ -926,7 +953,7 @@ export function RegularSearchPage({
                             className="hover:text-neutral-900 dark:hover:text-neutral-100"
                             aria-label={`Open ${item.title}`}
                           >
-                            <ExternalLink className="h-3 w-3" />
+                            <ExternalLink className="h-3.5 w-3.5" />
                           </a>
                         </div>
                       </div>
@@ -934,7 +961,7 @@ export function RegularSearchPage({
                   );
                 })}
               </div>
-            </div>
+            </OpticalGlassPane>
           )}
         </aside>
       </div>

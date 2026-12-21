@@ -1,6 +1,22 @@
 import * as cheerio from 'cheerio';
+import { exaReaderAdapter } from './providers/ai/exa';
+import { firecrawlReaderAdapter } from './providers/ai/firecrawl';
+import { jinaReaderAdapter } from './providers/ai/jina';
+import { keenableReaderAdapter } from './providers/ai/keenable';
+import { parallelReaderAdapter } from './providers/ai/parallel';
+import { tavilyReaderAdapter } from './providers/ai/tavily';
+import { youReaderAdapter } from './providers/ai/you';
+import {
+  decodeGoogleNewsUrl,
+  extractGoogleNewsToken,
+} from './providers/news/gnews-decoder';
+import type { AdapterExecutionContext, ProviderOutcome, ReaderAdapter } from './providers/types';
 import type { ReaderBlock, ReaderContent } from './search-types';
 import { resolveProviderConfig, type ProviderContext } from './provider-config';
+import { loadSearchProfile } from './search/profile';
+import { ARXIV_403_MS, executeWithKeylessFirst } from './search/runtime';
+import { GNewsUrlCache } from './search/storage';
+import { isCooldownActive, recordCooldown, recordSuccess } from './server-cache';
 import {
   classifySourceAccess,
   decodeHtmlEntities,
@@ -11,6 +27,16 @@ import {
   parseJinaMarkdownToReader,
   parseMcpJsonRpcPayload,
 } from './search-engine';
+
+const READER_ADAPTERS = new Map<string, ReaderAdapter>([
+  ['jina-reader', jinaReaderAdapter],
+  ['keenable', keenableReaderAdapter],
+  ['firecrawl', firecrawlReaderAdapter],
+  ['tavily', tavilyReaderAdapter],
+  ['parallel', parallelReaderAdapter],
+  ['exa', exaReaderAdapter],
+  ['you', youReaderAdapter],
+]);
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
@@ -26,13 +52,25 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutM
 }
 
 /**
- * Unwrap Bing or Google News redirect wrappers if present
+ * Unwrap Bing or Google News redirect wrappers (`GNewsUrlCache` + `Fbv4je` RPC + HTML fallback)
  */
 async function resolveTargetUrl(rawUrl: string): Promise<string> {
   const unwrapped = extractBingTargetUrl(rawUrl);
   if (unwrapped !== rawUrl) return unwrapped;
 
   if (rawUrl.includes('news.google.com/')) {
+    const token = extractGoogleNewsToken(rawUrl);
+    const cache = new GNewsUrlCache();
+    if (token) {
+      const cached = await cache.get(token);
+      if (cached) return cached;
+      const decoded = await decodeGoogleNewsUrl(rawUrl);
+      if (decoded) {
+        await cache.setMany({ [token]: decoded });
+        return decoded;
+      }
+    }
+
     try {
       const res = await fetchWithTimeout(
         rawUrl,
@@ -122,132 +160,21 @@ async function tryWikipediaReader(targetUrl: string): Promise<ReaderContent | nu
 }
 
 /**
- * Tier 4B: Firecrawl v2 Scrape fallback (with optional API key)
- */
-async function tryFirecrawlReader(resolvedUrl: string, key?: string): Promise<ReaderContent | null> {
-  try {
-    const res = await fetchWithTimeout(
-      'https://api.firecrawl.dev/v2/scrape',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(key ? { Authorization: `Bearer ${key}` } : {}),
-        },
-        body: JSON.stringify({ url: resolvedUrl, formats: ['markdown'], onlyMainContent: true }),
-      },
-      7000
-    );
-    if (!res.ok) return null;
-    const json = await res.json();
-    const md: string = json?.data?.markdown || '';
-    if (!md || md.length < 200) return null;
-
-    const parsed = parseJinaMarkdownToReader(`Markdown Content:\n${md}`, resolvedUrl);
-    if (parsed.paragraphs.length === 0) return null;
-
-    const meta = json?.data?.metadata || {};
-    const words = parsed.paragraphs.join(' ').split(/\s+/).length;
-    return {
-      url: resolvedUrl,
-      resolvedUrl,
-      title: meta.title || parsed.title || extractDomain(resolvedUrl),
-      publishedTime: meta.publishedTime || parsed.publishedTime,
-      siteName: meta.ogSiteName || extractDomain(resolvedUrl),
-      heroImage: meta.ogImage || parsed.heroImage,
-      paragraphs: parsed.paragraphs,
-      blocks: parsed.blocks,
-      readingTimeMinutes: Math.max(1, Math.round(words / 210)),
-      type: 'article',
-      extractor: 'firecrawl',
-      isFallback: false,
-    };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Tier 4C: Keenable MCP Page Reader fallback
- */
-async function tryKeenableReader(resolvedUrl: string, key?: string): Promise<ReaderContent | null> {
-  try {
-    const res = await fetchWithTimeout(
-      key
-        ? 'https://api.keenable.ai/mcp'
-        : 'https://api.keenable.ai/mcp-public',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json, text/event-stream',
-          ...(key ? { 'X-API-Key': key } : {}),
-        },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'tools/call',
-          params: {
-            name: 'fetch_page_content',
-            arguments: { url: resolvedUrl, output_format: 'json' },
-          },
-        }),
-      },
-      6500
-    );
-    if (!res.ok) return null;
-    const raw = await res.text();
-    const inner = parseMcpJsonRpcPayload(raw);
-    if (!inner) return null;
-
-    let md = inner;
-    let title: string | undefined;
-    let publishedTime: string | undefined;
-    if (inner.trim().startsWith('{')) {
-      try {
-        const obj = JSON.parse(inner);
-        md = obj.content || obj.markdown || obj.text || '';
-        title = obj.title;
-        publishedTime = obj.published_at;
-      } catch {
-        // treat as markdown text
-      }
-    }
-    if (!md || md.length < 200) return null;
-
-    const parsed = parseJinaMarkdownToReader(`Markdown Content:\n${md}`, resolvedUrl);
-    if (parsed.paragraphs.length === 0) return null;
-
-    const words = parsed.paragraphs.join(' ').split(/\s+/).length;
-    return {
-      url: resolvedUrl,
-      resolvedUrl,
-      title: title || parsed.title || extractDomain(resolvedUrl),
-      publishedTime: publishedTime || parsed.publishedTime,
-      siteName: extractDomain(resolvedUrl),
-      heroImage: parsed.heroImage,
-      paragraphs: parsed.paragraphs,
-      blocks: parsed.blocks,
-      readingTimeMinutes: Math.max(1, Math.round(words / 210)),
-      type: 'article',
-      extractor: 'keenable',
-      isFallback: false,
-    };
-  } catch {
-    return null;
-  }
-}
-
-/**
  * arXiv specialized full abstract & metadata extractor
  */
 async function tryArxivReader(targetUrl: string): Promise<ReaderContent | null> {
   const match = targetUrl.match(/arxiv\.org\/(?:abs|pdf)\/([0-9.]+(?:v\d+)?)/i);
   if (!match) return null;
+  if (isCooldownActive('arxiv', 'keyless')) return null;
   const arxivId = match[1];
   try {
     const res = await fetchWithTimeout(`https://export.arxiv.org/api/query?id_list=${encodeURIComponent(arxivId)}`, {}, 4500);
+    if (res.status === 403 || res.status === 429) {
+      recordCooldown('arxiv', 'keyless', ARXIV_403_MS, { reason: `HTTP ${res.status}` });
+      return null;
+    }
     if (!res.ok) return null;
+    recordSuccess('arxiv', 'keyless');
     const xml = await res.text();
     const $ = cheerio.load(xml, { xmlMode: true });
     const entry = $('entry').first();
@@ -591,48 +518,6 @@ function extractFromHtml(html: string, resolvedUrl: string): ReaderContent {
   };
 }
 
-/**
- * Tier 3: Keyless Jina Reader (`r.jina.ai`) fallback when direct fetch is blocked or JS-only
- */
-async function tryJinaReader(resolvedUrl: string): Promise<ReaderContent | null> {
-  try {
-    const res = await fetchWithTimeout(
-      `https://r.jina.ai/${resolvedUrl}`,
-      {
-        headers: {
-          Accept: 'text/plain',
-          'User-Agent': 'SearXMinimal-Reader/1.0',
-        },
-      },
-      7500
-    );
-    if (!res.ok) return null;
-    const md = await res.text();
-    if (!md || md.length < 200) return null;
-
-    const parsed = parseJinaMarkdownToReader(md, resolvedUrl);
-    if (parsed.paragraphs.length === 0) return null;
-
-    const words = parsed.paragraphs.join(' ').split(/\s+/).length;
-    return {
-      url: resolvedUrl,
-      resolvedUrl,
-      title: parsed.title || extractDomain(resolvedUrl),
-      publishedTime: parsed.publishedTime,
-      siteName: extractDomain(resolvedUrl),
-      heroImage: parsed.heroImage,
-      paragraphs: parsed.paragraphs,
-      blocks: parsed.blocks,
-      readingTimeMinutes: Math.max(1, Math.round(words / 210)),
-      type: 'article',
-      extractor: 'jina-reader',
-      isFallback: false,
-    };
-  } catch {
-    return null;
-  }
-}
-
 export class ReaderError extends Error {
   constructor(public readonly code: 'missing_url' | 'unavailable', message: string) {
     super(message);
@@ -640,10 +525,28 @@ export class ReaderError extends Error {
   }
 }
 
+function classifyCloudflareOrChallenge(status: number, headers: Headers, rawHtml: string): boolean {
+  const cfMitigated = (headers.get('cf-mitigated') || '').toLowerCase();
+  if (cfMitigated === 'challenge') return true;
+  if (status === 403 || status === 503) {
+    if (
+      /cf-browser-verification|just a moment|attention required|challenge-platform|__cf_chl_/i.test(
+        rawHtml
+      ) ||
+      status === 503 ||
+      (status === 403 && rawHtml.length < 25_000)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function readWebpage(url: string, context: ProviderContext = {}): Promise<ReaderContent> {
   const rawUrl = url.trim();
   if (!rawUrl) throw new ReaderError('missing_url', 'Missing target URL');
   const providers = resolveProviderConfig(context);
+  const profile = await loadSearchProfile();
 
   try {
     const targetUrl = await resolveTargetUrl(rawUrl);
@@ -713,7 +616,7 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
       };
     }
 
-    // 2. Specialized Clean APIs (Wikipedia, arXiv, GitHub, DeepWiki)
+    // 2. Specialized Open APIs (Wikipedia, arXiv, GitHub, DeepWiki)
     const wikiRes = await tryWikipediaReader(targetUrl);
     if (wikiRes) return wikiRes;
 
@@ -726,11 +629,13 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
     const ghRes = await tryGitHubReader(targetUrl);
     if (ghRes) return ghRes;
 
-    // 3. Direct HTML Fetch + Smart Readability Extraction
+    // 3. Direct HTML Fetch + Raw Cloudflare / SPA Classification BEFORE extractFromHtml strips <noscript>
     const initialAccess = classifySourceAccess(targetUrl);
     let directResult: ReaderContent | null = null;
     let isSchemaSubscription = false;
     let httpStatus = 0;
+    let hasCloudflareChallenge = false;
+    let hasNoscriptOrSpaShell = false;
 
     try {
       const res = await fetchWithTimeout(
@@ -762,12 +667,23 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
           };
         }
 
-        const html = await res.text();
-        isSchemaSubscription = hasSubscriptionJsonLd(html);
-        directResult = extractFromHtml(html, res.url || targetUrl);
+        const rawHtml = (await res.text()).slice(0, 512 * 1024);
+        hasNoscriptOrSpaShell =
+          /<noscript\b/i.test(rawHtml) ||
+          /id=["'](?:root|app|__next)["']/i.test(rawHtml);
+        isSchemaSubscription = hasSubscriptionJsonLd(rawHtml);
+        hasCloudflareChallenge = classifyCloudflareOrChallenge(res.status, res.headers, rawHtml);
+        directResult = extractFromHtml(rawHtml, res.url || targetUrl);
+      } else if (res.status === 403 || res.status === 503) {
+        const rawErrorHtml = (await res.text()).slice(0, 128 * 1024);
+        hasCloudflareChallenge = classifyCloudflareOrChallenge(
+          res.status,
+          res.headers,
+          rawErrorHtml
+        );
       }
     } catch {
-      // Fall through cleanly
+      // Fall through cleanly to failure-aware external extractors
     }
 
     const detectedAccess =
@@ -784,7 +700,10 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
     }
 
     // Do not route subscription-gated articles through external extraction; return transparent notice
-    if (detectedAccess === 'subscription' && (httpStatus === 401 || httpStatus === 402 || httpStatus === 403 || totalDirectChars < 350)) {
+    if (
+      detectedAccess === 'subscription' &&
+      (httpStatus === 401 || httpStatus === 402 || httpStatus === 403 || totalDirectChars < 350)
+    ) {
       return {
         url: rawUrl,
         resolvedUrl: targetUrl,
@@ -806,11 +725,42 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
       };
     }
 
-    // 4. Jina Reader + Firecrawl Keyless + Keenable Public Reader Fallbacks (for open JS-rendered SPAs or thin HTML)
+    // 4. Failure-aware external extraction via shared CooldownLedger & keyless-first scheduler
+    const isCfOrJsSpa =
+      hasCloudflareChallenge || (totalDirectChars < 350 && hasNoscriptOrSpaShell);
+    const tier1Chain = isCfOrJsSpa
+      ? profile.reader.jsCloudflareChain
+      : profile.reader.standardChain;
+
+    const runResult = await executeWithKeylessFirst<ReaderContent | null>(
+      tier1Chain,
+      profile.reader.tier2Chain,
+      profile.reader.strategy,
+      {
+        category: 'all',
+        timeRange: 'all',
+        region: 'global',
+        page: 1,
+        timeoutMs: 7_500,
+      },
+      async (providerId, attemptCtx): Promise<ProviderOutcome<ReaderContent | null>> => {
+        const adapter = READER_ADAPTERS.get(providerId);
+        if (!adapter) {
+          return { status: 'unsupported', data: null, tier: attemptCtx.tier };
+        }
+        return adapter.extract(targetUrl, attemptCtx);
+      },
+      {
+        providerConfig: providers,
+        slotDeadlineMs: 12_000,
+        maxTier1Attempts: tier1Chain.length,
+        maxTier2Attempts: 2,
+      }
+    );
+
     const externalReader =
-      (await tryJinaReader(targetUrl)) ||
-      (await tryFirecrawlReader(targetUrl, providers.firecrawlApiKey)) ||
-      (await tryKeenableReader(targetUrl, providers.keenableApiKey));
+      runResult.outcome?.status === 'ok' ? runResult.outcome.data : null;
+
     if (externalReader) {
       if (directResult?.heroImage && !externalReader.heroImage) {
         externalReader.heroImage = directResult.heroImage;

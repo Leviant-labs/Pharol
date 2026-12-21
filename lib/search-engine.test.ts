@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   parseSearchSyntax,
   filterResultsBySyntax,
@@ -36,14 +39,23 @@ import {
 } from './user-provider-headers';
 import { evaluateInstantUtility } from './instant-tools';
 import {
+  buildUpstreamNewsQuery,
+  classifySportsNewsItem,
+  isSportsQuery,
+} from './news-service';
+import {
   buildSearchCacheKey,
   clearSearchCache,
+  computeCategoryKeyHash,
   getCachedSearchResponse,
   isEngineCoolingDown,
   recordEngineRateLimit,
   recordEngineSuccess,
   setCachedSearchResponse,
 } from './server-cache';
+import { runMetasearch } from './server-search';
+import { saveSearchProfile } from './search/profile';
+import { DEFAULT_SEARCH_PROFILE } from './search/profile-schema';
 import { SearchResponse, SearchResult } from './search-types';
 
 test('parseSearchSyntax extracts site, filetype, exact phrases, and exclusions', () => {
@@ -85,38 +97,38 @@ test('getDisplayUrl formats clean domain and breadcrumbs', () => {
 
 test('deduplicateAndRank interleaves results across engines via RRF and promotes consensus URLs', () => {
   const results: SearchResult[] = [
-    // Engine A (duckduckgo) ranks 0, 1, 2
+    // Engine A (startpage) ranks 0, 1, 2 (default weight 1.0)
     {
-      id: 'ddg-0',
+      id: 'sp-0',
       title: 'TypeScript Handbook',
       url: 'https://www.typescriptlang.org/docs/handbook/',
       displayedUrl: 'typescriptlang.org',
       snippet: 'Official TypeScript handbook.',
-      engine: 'duckduckgo',
+      engine: 'startpage',
       category: 'all',
       rankPosition: 0,
     },
     {
-      id: 'ddg-1',
+      id: 'sp-1',
       title: 'TypeScript Playground',
       url: 'https://www.typescriptlang.org/play',
       displayedUrl: 'typescriptlang.org',
       snippet: 'Try TypeScript in your browser.',
-      engine: 'duckduckgo',
+      engine: 'startpage',
       category: 'all',
       rankPosition: 1,
     },
     {
-      id: 'ddg-2',
+      id: 'sp-2',
       title: 'TypeScript Deep Dive',
       url: 'https://basarat.gitbook.io/typescript',
       displayedUrl: 'basarat.gitbook.io',
       snippet: 'Comprehensive guide to TypeScript.',
-      engine: 'duckduckgo',
+      engine: 'startpage',
       category: 'all',
       rankPosition: 2,
     },
-    // Engine B (bing) ranks 0 (unique), 1 (consensus with ddg-0!)
+    // Engine B (bing) ranks 0 (unique), 1 (consensus with sp-0!)
     {
       id: 'bing-0',
       title: 'TypeScript Wikipedia Overview',
@@ -141,10 +153,10 @@ test('deduplicateAndRank interleaves results across engines via RRF and promotes
 
   const ranked = deduplicateAndRank(results, 'TypeScript');
   assert.equal(ranked.length, 4);
-  // Consensus result (found in both ddg and bing) must be #1
-  assert.equal(ranked[0].engine, 'duckduckgo, bing');
+  // Consensus result (found in both startpage and bing) must be #1
+  assert.equal(ranked[0].engine, 'startpage, bing');
   assert.match(ranked[0].snippet, /compiler flags/);
-  // Next top results should interleave bing rank 0 and ddg rank 1 rather than grouping all ddg first
+  // Next top results should interleave bing rank 0 and startpage rank 1 rather than grouping all startpage first
   assert.ok(ranked[1].engine === 'bing' || ranked[2].engine === 'bing');
 });
 
@@ -819,5 +831,205 @@ test('parseMcpJsonRpcPayload rejects isError payloads and buildRepoWikiLinks gat
   assert.equal(popularLinks.googleCodeWiki, 'https://codewiki.google/github.com/vercel/next.js');
   assert.equal(popularLinks.gitmcp, 'https://gitmcp.io/vercel/next.js');
 });
+
+test('deduplicateAndRank avoids double-counting Bing/DDG shared news index consensus', () => {
+  const ranked = deduplicateAndRank(
+    [
+      {
+        id: 'ddg-1',
+        title: 'Bing-backed headline',
+        url: 'https://example.pt/story-a',
+        displayedUrl: 'example.pt',
+        snippet: 'Summary',
+        engine: 'duckduckgo-news',
+        category: 'news',
+        rankPosition: 0,
+      },
+      {
+        id: 'bing-1',
+        title: 'Bing-backed headline',
+        url: 'https://example.pt/story-a',
+        displayedUrl: 'example.pt',
+        snippet: 'Summary',
+        engine: 'bing-news',
+        category: 'news',
+        rankPosition: 0,
+      },
+      {
+        id: 'rtp-1',
+        title: 'Direct national wire headline',
+        url: 'https://www.rtp.pt/noticias/pais/story-b',
+        displayedUrl: 'RTP Notícias',
+        snippet: 'Summary',
+        engine: 'rtp',
+        category: 'news',
+        rankPosition: 0,
+      },
+    ],
+    undefined,
+    { regionCode: 'pt-PT', category: 'news' }
+  );
+
+  // Direct RTP wire must not be buried under a fake +1.5 consensus boost from Bing + DDG
+  assert.equal(ranked[0].id, 'rtp-1');
+  assert.equal(ranked[1].engine, 'duckduckgo-news, bing-news');
+});
+
+test('news sports intent, classification, and civic city disambiguation prevent football flooding', () => {
+  assert.equal(isSportsQuery('porto'), false);
+  assert.equal(isSportsQuery('portugal'), false);
+  assert.equal(isSportsQuery('Lisboa habitação'), false);
+  assert.equal(isSportsQuery('fc porto'), true);
+  assert.equal(isSportsQuery('futebol portugal'), true);
+  assert.equal(isSportsQuery('benfica'), true);
+
+  assert.equal(
+    classifySportsNewsItem({
+      url: 'https://www.abola.pt/futebol/noticias/fc-porto-123',
+      title: 'FC Porto prepara jogo',
+      snippet: 'Treino no Olival',
+      displayedUrl: 'A Bola',
+    }),
+    'dedicated-sports'
+  );
+  assert.equal(
+    classifySportsNewsItem({
+      url: 'https://www.rtp.pt/noticias/desporto/fc-porto-paredes_d123',
+      title: 'FC Porto - Paredes, prolongamento no Dragão',
+      snippet: 'Taça de Portugal',
+      displayedUrl: 'RTP',
+    }),
+    'dedicated-sports'
+  );
+  assert.equal(
+    classifySportsNewsItem({
+      url: 'https://www.rtp.pt/noticias/pais/camara-do-porto-orcamento-2027_n123',
+      title: 'Câmara do Porto prevê orçamento de 510 milhões de euros para 2027',
+      snippet: 'Investimento municipal em habitação e mobilidade.',
+      displayedUrl: 'RTP Notícias',
+    }),
+    'general'
+  );
+
+  const ptProfile = resolveRegionProfile('pt-PT');
+  assert.equal(buildUpstreamNewsQuery('porto', 'TOP', ptProfile), 'cidade do Porto');
+  assert.equal(buildUpstreamNewsQuery('fc porto', 'TOP', ptProfile), 'fc porto');
+  assert.equal(
+    buildUpstreamNewsQuery(undefined, 'TOP', ptProfile),
+    'Portugal política economia sociedade'
+  );
+});
+
+test('Phase 3 tier-partitioned cache keys, !docs routing, logical publisher dedup, and gated codeTask', async () => {
+  // 1. Tier-partitioned cache keys isolate keyless from keyed hashes per category
+  const h1 = computeCategoryKeyHash('all', { tavilyApiKey: 'key-1' });
+  const h2 = computeCategoryKeyHash('all', { tavilyApiKey: 'key-2' });
+  const hEmpty = computeCategoryKeyHash('all', {});
+  assert.equal(hEmpty, 'nokey');
+  assert.notEqual(h1, h2);
+  const kKeyless = buildSearchCacheKey({
+    query: 'test',
+    category: 'all',
+    region: 'global',
+    timeRange: 'all',
+    page: 1,
+    includeConceptOverview: true,
+    effectiveProfileHash: 'prof1',
+    effectiveTier: 'keyless',
+  });
+  const kKeyed = buildSearchCacheKey({
+    query: 'test',
+    category: 'all',
+    region: 'global',
+    timeRange: 'all',
+    page: 1,
+    includeConceptOverview: true,
+    effectiveProfileHash: 'prof1',
+    effectiveTier: `keyed:${h1}`,
+  });
+  assert.notEqual(kKeyless, kKeyed);
+
+  // 2. !docs bang routes through Parallel + Exa + Context7 + MDN
+  const docsParsed = parseSearchSyntax('!docs fetch api');
+  assert.equal(docsParsed.bang?.category, 'code');
+  assert.deepEqual(docsParsed.bang?.engines, ['parallel', 'exa', 'context7', 'mdn']);
+
+  // 3. deduplicateAndRank preserves distinct publisherUrl domains on Google News wrapper URLs
+  const ranked = deduplicateAndRank(
+    [
+      {
+        id: 'gn-1',
+        title: 'Quantum chip milestone reported by Reuters',
+        url: 'https://news.google.com/rss/articles/token-alpha?oc=5',
+        publisherUrl: 'https://www.reuters.com',
+        sourceDomain: 'reuters.com',
+        displayedUrl: 'Reuters',
+        snippet: 'Quantum chip milestone report.',
+        engine: 'google-news',
+        category: 'news',
+        rankPosition: 0,
+      },
+      {
+        id: 'gn-2',
+        title: 'Quantum chip milestone reported by BBC News',
+        url: 'https://news.google.com/rss/articles/token-beta?oc=5',
+        publisherUrl: 'https://www.bbc.com',
+        sourceDomain: 'bbc.com',
+        displayedUrl: 'BBC',
+        snippet: 'Quantum chip milestone coverage.',
+        engine: 'google-news',
+        category: 'news',
+        rankPosition: 1,
+      },
+    ],
+    'quantum chip',
+    { category: 'news' }
+  );
+  assert.equal(ranked.length, 2);
+  assert.equal(ranked[0].sourceDomain, 'reuters.com');
+  assert.equal(ranked[1].sourceDomain, 'bbc.com');
+
+  // 4. Signal & intent gating via runMetasearch (non-code 'all' skips github/npm; Rust 'code' skips npm/pypi)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pharol-se-test-'));
+  const prevDataDir = process.env.PHAROL_DATA_DIR;
+  const prevConfigPath = process.env.PHAROL_CONFIG_PATH;
+  process.env.PHAROL_DATA_DIR = tmpDir;
+  process.env.PHAROL_CONFIG_PATH = path.join(tmpDir, 'config.json');
+  clearSearchCache();
+  await saveSearchProfile(DEFAULT_SEARCH_PROFILE);
+
+  const requestedHosts: string[] = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    requestedHosts.push(new URL(u).host);
+    return new Response(JSON.stringify({ results: [], items: [], crates: [], hits: [] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as unknown as typeof fetch;
+
+  try {
+    await runMetasearch({ rawQuery: 'history of lisbon trams', category: 'all', page: 1 });
+    assert.ok(!requestedHosts.includes('api.github.com'), 'Non-code general query should not invoke GitHub');
+    assert.ok(!requestedHosts.includes('registry.npmjs.org'), 'Non-code general query should not invoke npm');
+
+    requestedHosts.length = 0;
+    clearSearchCache();
+    await runMetasearch({ rawQuery: 'tokio async runtime rust crate', category: 'code', page: 1 });
+    assert.ok(requestedHosts.includes('crates.io'), 'Rust query in code should query crates.io');
+    assert.ok(!requestedHosts.includes('registry.npmjs.org'), 'Rust query should signal-gate out npm');
+    assert.ok(!requestedHosts.includes('pypi.org'), 'Rust query should signal-gate out PyPI');
+  } finally {
+    globalThis.fetch = origFetch;
+    clearSearchCache();
+    if (prevDataDir === undefined) delete process.env.PHAROL_DATA_DIR;
+    else process.env.PHAROL_DATA_DIR = prevDataDir;
+    if (prevConfigPath === undefined) delete process.env.PHAROL_CONFIG_PATH;
+    else process.env.PHAROL_CONFIG_PATH = prevConfigPath;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 

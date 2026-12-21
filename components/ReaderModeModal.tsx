@@ -15,6 +15,7 @@ import {
   Search,
 } from 'lucide-react';
 import { ReaderContent, SearchResult } from '@/lib/search-types';
+import { OpticalGlassPane, OpticalAperture } from './OpticalGlassPane';
 
 interface ReaderModeModalProps {
   url: string | null;
@@ -41,7 +42,7 @@ export function ReaderModeModal({
   const [content, setContent] = useState<ReaderContent | null>(null);
   const [copied, setCopied] = useState(false);
   const [fontSize, setFontSize] = useState<'sm' | 'base' | 'lg'>('base');
-  const [fontFamily, setFontFamily] = useState<'sans' | 'serif'>('serif');
+  const [fontFamily, setFontFamily] = useState<'sans' | 'mono'>('sans');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [imgError, setImgError] = useState(false);
 
@@ -137,6 +138,14 @@ export function ReaderModeModal({
       ? 'Firecrawl Keyless Extract'
       : content?.extractor === 'keenable'
       ? 'Keenable Reader Extract'
+      : content?.extractor === 'tavily'
+      ? 'Tavily Extract'
+      : content?.extractor === 'parallel'
+      ? 'Parallel Web Fetch'
+      : content?.extractor === 'exa'
+      ? 'Exa Web Fetch'
+      : content?.extractor === 'you'
+      ? 'You.com Extract'
       : content?.extractor === 'direct'
       ? 'Extracted Article'
       : 'Summary View';
@@ -146,15 +155,18 @@ export function ReaderModeModal({
       role="dialog"
       aria-modal="true"
       aria-label={`Reader view: ${currentTitle}`}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 dark:bg-black/75 backdrop-blur-xl p-2 sm:p-5 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 dark:bg-[#040507]/70 p-2 sm:p-5 overflow-y-auto"
     >
-      <div
-        className={`relative w-full ${
+      <OpticalGlassPane
+        variant="reader"
+        iridescent
+        className={`w-full ${
           isFullscreen ? 'max-w-6xl h-[94vh]' : 'max-w-3xl max-h-[90vh]'
-        } flex flex-col rounded-3xl pharol-reader-glass pharol-liquid-iridescent transition-all overflow-hidden`}
+        } flex flex-col transition-all overflow-hidden`}
+        contentClassName="flex flex-col min-h-0 h-full"
       >
         {/* Top Controls Toolbar */}
-        <div className="sticky top-0 z-20 flex items-center justify-between border-b border-neutral-900/10 dark:border-white/15 bg-white/35 dark:bg-white/[0.04] backdrop-blur-2xl px-4 py-2.5 text-xs text-neutral-600 dark:text-neutral-300">
+        <div className="sticky top-0 z-20 flex items-center justify-between border-b border-neutral-900/10 dark:border-white/[0.08] px-4 py-2.5 text-xs text-neutral-600 dark:text-neutral-300">
           <div className="flex items-center gap-2 truncate pr-2">
             <BookOpen className="h-3.5 w-3.5 text-neutral-800 dark:text-neutral-200 shrink-0" />
             <span className="font-semibold text-neutral-900 dark:text-neutral-100 truncate">
@@ -197,19 +209,19 @@ export function ReaderModeModal({
 
           <div className="flex items-center gap-1.5 shrink-0">
             <button
-              onClick={() => setFontFamily(fontFamily === 'sans' ? 'serif' : 'sans')}
-              className="rounded-full pharol-glass-chip px-2.5 py-1 text-[11px] font-medium text-neutral-800 dark:text-neutral-100"
-              title="Toggle Serif / Sans typography"
+              onClick={() => setFontFamily(fontFamily === 'sans' ? 'mono' : 'sans')}
+              className="squircle-xs pharol-glass-chip px-2.5 py-1 text-[11px] font-medium text-neutral-800 dark:text-neutral-100"
+              title="Toggle Geist Sans / Geist Mono typography"
             >
-              {fontFamily === 'serif' ? 'Serif' : 'Sans'}
+              {fontFamily === 'mono' ? 'Mono' : 'Geist'}
             </button>
 
-            <div className="hidden sm:flex items-center pharol-glass-inset rounded-full p-0.5">
+            <div className="hidden sm:flex items-center pharol-glass-inset squircle-sm p-0.5">
               {(['sm', 'base', 'lg'] as const).map((sz) => (
                 <button
                   key={sz}
                   onClick={() => setFontSize(sz)}
-                  className={`px-2 py-0.5 text-[11px] rounded-full transition-colors ${
+                  className={`px-2 py-0.5 text-[11px] squircle-xs transition-colors ${
                     fontSize === sz
                       ? 'pharol-liquid-btn font-semibold'
                       : 'text-neutral-600 hover:text-neutral-950 dark:text-neutral-300 dark:hover:text-white'
@@ -232,7 +244,7 @@ export function ReaderModeModal({
                   category: 'all',
                 })
               }
-              className={`rounded-full p-1.5 transition-colors ${
+              className={`squircle-xs p-1.5 transition-colors ${
                 bookmarked
                   ? 'pharol-liquid-btn'
                   : 'pharol-glass-chip text-neutral-700 dark:text-neutral-200'
@@ -244,7 +256,7 @@ export function ReaderModeModal({
 
             <button
               onClick={handleCopy}
-              className="rounded-full pharol-glass-chip p-1.5 text-neutral-700 dark:text-neutral-200"
+              className="squircle-xs pharol-glass-chip p-1.5 text-neutral-700 dark:text-neutral-200"
               aria-label="Copy article URL"
             >
               {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Share2 className="h-3.5 w-3.5" />}
@@ -252,7 +264,7 @@ export function ReaderModeModal({
 
             <button
               onClick={() => setIsFullscreen(!isFullscreen)}
-              className="hidden sm:flex rounded-full pharol-glass-chip p-1.5 text-neutral-700 dark:text-neutral-200"
+              className="hidden sm:flex squircle-xs pharol-glass-chip p-1.5 text-neutral-700 dark:text-neutral-200"
               aria-label={isFullscreen ? 'Exit fullscreen' : 'Expand reader'}
             >
               {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
@@ -262,7 +274,7 @@ export function ReaderModeModal({
               href={targetHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center gap-1 rounded-full pharol-liquid-btn px-3 py-1 text-xs font-medium whitespace-nowrap"
+              className="flex items-center gap-1 squircle-xs pharol-liquid-btn px-3 py-1 text-xs font-medium whitespace-nowrap"
             >
               <span className="hidden sm:inline">Original</span>
               <ExternalLink className="h-3 w-3" />
@@ -270,7 +282,7 @@ export function ReaderModeModal({
 
             <button
               onClick={onClose}
-              className="rounded-full pharol-glass-chip p-1.5 text-neutral-700 hover:text-neutral-950 dark:text-neutral-200 dark:hover:text-white"
+              className="squircle-xs pharol-glass-chip p-1.5 text-neutral-700 hover:text-neutral-950 dark:text-neutral-200 dark:hover:text-white"
               aria-label="Close reader mode"
             >
               <X className="h-3.5 w-3.5" />
@@ -279,23 +291,23 @@ export function ReaderModeModal({
         </div>
 
         {/* Reading Canvas */}
-        <div className="flex-1 overflow-y-auto px-6 py-8 sm:px-12 sm:py-10 text-left">
+        <div className="flex-1 overflow-y-auto optical-scroll px-6 py-8 sm:px-12 sm:py-10 text-left">
           {loading ? (
             <div className="space-y-5 py-8 max-w-[68ch] mx-auto animate-pulse">
-              <div className="h-8 w-4/5 bg-neutral-200 dark:bg-neutral-800 rounded" />
-              <div className="h-4 w-1/3 bg-neutral-200 dark:bg-neutral-800 rounded" />
-              <div className="h-52 w-full bg-neutral-200 dark:bg-neutral-800 rounded-lg" />
+              <div className="h-8 w-4/5 bg-neutral-200 dark:bg-white/10 rounded" />
+              <div className="h-4 w-1/3 bg-neutral-200 dark:bg-white/10 rounded" />
+              <div className="h-52 w-full bg-neutral-200 dark:bg-white/10 rounded-lg" />
               <div className="space-y-3 pt-2">
-                <div className="h-4 w-full bg-neutral-200 dark:bg-neutral-800 rounded" />
-                <div className="h-4 w-11/12 bg-neutral-200 dark:bg-neutral-800 rounded" />
-                <div className="h-4 w-5/6 bg-neutral-200 dark:bg-neutral-800 rounded" />
-                <div className="h-4 w-full bg-neutral-200 dark:bg-neutral-800 rounded" />
+                <div className="h-4 w-full bg-neutral-200 dark:bg-white/10 rounded" />
+                <div className="h-4 w-11/12 bg-neutral-200 dark:bg-white/10 rounded" />
+                <div className="h-4 w-5/6 bg-neutral-200 dark:bg-white/10 rounded" />
+                <div className="h-4 w-full bg-neutral-200 dark:bg-white/10 rounded" />
               </div>
             </div>
           ) : content ? (
             <article
               className={`max-w-[68ch] mx-auto ${
-                fontFamily === 'serif' ? 'font-serif' : 'font-sans'
+                fontFamily === 'mono' ? 'font-mono' : 'font-sans'
               }`}
             >
               <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400 mb-3 font-sans">
@@ -341,7 +353,7 @@ export function ReaderModeModal({
                         onClose();
                         onSearchOpenCoverage(cleanHeadline || currentTitle);
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-full pharol-liquid-btn px-3.5 py-1.5 text-[11px] font-medium shrink-0 whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 squircle-xs pharol-liquid-btn px-3.5 py-1.5 text-[11px] font-medium shrink-0 whitespace-nowrap"
                     >
                       <Search className="h-3 w-3" />
                       <span>Find Open Coverage</span>
@@ -391,7 +403,7 @@ export function ReaderModeModal({
                     href={content.pdfUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-full pharol-liquid-btn px-3.5 py-2 text-xs font-medium whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 squircle-sm pharol-liquid-btn px-3.5 py-2 text-xs font-medium whitespace-nowrap shrink-0"
                   >
                     <span>Open PDF</span>
                     <ExternalLink className="h-3.5 w-3.5" />
@@ -425,22 +437,20 @@ export function ReaderModeModal({
                     }
                     if (block.type === 'quote') {
                       return (
-                        <blockquote
-                          key={idx}
-                          className="rounded-2xl pharol-glass-inset px-5 py-3.5 italic text-neutral-700 dark:text-neutral-200"
-                        >
-                          {block.text}
-                        </blockquote>
+                        <OpticalAperture key={idx} density="text" className="px-5 py-3.5">
+                          <blockquote className="italic text-neutral-700 dark:text-neutral-200">
+                            {block.text}
+                          </blockquote>
+                        </OpticalAperture>
                       );
                     }
                     if (block.type === 'code') {
                       return (
-                        <pre
-                          key={idx}
-                          className="overflow-x-auto rounded-2xl bg-black/85 border border-white/15 text-neutral-100 p-4 text-xs font-mono leading-relaxed backdrop-blur-md"
-                        >
-                          <code>{block.text}</code>
-                        </pre>
+                        <OpticalAperture key={idx} density="text" className="overflow-hidden">
+                          <pre className="overflow-x-auto optical-scroll text-neutral-900 dark:text-neutral-100 p-4 text-xs font-mono leading-relaxed">
+                            <code>{block.text}</code>
+                          </pre>
+                        </OpticalAperture>
                       );
                     }
                     if (block.type === 'ul' && block.items) {
@@ -470,7 +480,7 @@ export function ReaderModeModal({
                   href={targetHref}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex items-center gap-1.5 rounded-full pharol-glass-chip px-4 py-2 font-medium text-neutral-900 dark:text-neutral-100"
+                  className="flex items-center gap-1.5 squircle-sm pharol-glass-chip px-4 py-2 font-medium text-neutral-900 dark:text-neutral-100"
                 >
                   <span>Read Original Page</span>
                   <ExternalLink className="h-3.5 w-3.5" />
@@ -479,7 +489,7 @@ export function ReaderModeModal({
             </article>
           ) : null}
         </div>
-      </div>
+      </OpticalGlassPane>
     </div>
   );
 }

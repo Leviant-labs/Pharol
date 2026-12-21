@@ -4,6 +4,8 @@ import { requestProviderContext } from '@/lib/provider-credentials';
 import { searchNews } from '@/lib/news-service';
 import { readWebpage } from '@/lib/reader-service';
 import { runPaperTool, PAPER_TOOL_NAMES } from '@/lib/paper-tools';
+import { loadSearchProfile } from '@/lib/search/profile';
+import { parsePolicyOverridesFromArgs } from '@/lib/search/profile-schema';
 import { NewsAccessFilter, SearchCategory, SearchRegion, TimeRange } from '@/lib/search-types';
 import {
   SEARX_MCP_SERVER_INFO,
@@ -111,12 +113,20 @@ export async function POST(req: NextRequest) {
             { status: 400, headers: CORS_HEADERS }
           );
         }
+        const parsedOverrides = parsePolicyOverridesFromArgs(args);
+        if (parsedOverrides.error) {
+          return NextResponse.json(
+            buildJsonRpcError(id, -32602, parsedOverrides.error),
+            { status: 400, headers: CORS_HEADERS }
+          );
+        }
         const category = (args.category as SearchCategory) || 'all';
         const timeRange = (args.timeRange as TimeRange) || 'all';
         const page = typeof args.page === 'number' ? args.page : 1;
         const enginesParam = Array.isArray(args.engines) ? args.engines.join(',') : null;
         const region = (args.region as SearchRegion) || 'auto';
         const acceptLanguage = req.headers.get('accept-language') || undefined;
+        await loadSearchProfile(parsedOverrides.overrides, category);
 
         const searchData = await runMetasearch({
           rawQuery: query,
@@ -126,6 +136,7 @@ export async function POST(req: NextRequest) {
           page,
           region,
           acceptLanguage,
+          policyOverrides: parsedOverrides.overrides,
           ...providerContext,
         });
 
@@ -169,11 +180,22 @@ export async function POST(req: NextRequest) {
             { status: 400, headers: CORS_HEADERS }
           );
         }
+        const parsedOverrides = parsePolicyOverridesFromArgs(args);
+        if (parsedOverrides.error) {
+          return NextResponse.json(
+            buildJsonRpcError(id, -32602, parsedOverrides.error),
+            { status: 400, headers: CORS_HEADERS }
+          );
+        }
         const page = typeof args.page === 'number' ? args.page : 1;
+        const enginesParam = Array.isArray(args.engines) ? args.engines.join(',') : null;
+        await loadSearchProfile(parsedOverrides.overrides, 'science');
         const searchData = await runMetasearch({
           rawQuery: query,
           category: 'science',
+          enginesParam,
           page,
+          policyOverrides: parsedOverrides.overrides,
           ...providerContext,
           ignoreBangRouting: true,
         });
@@ -212,12 +234,21 @@ export async function POST(req: NextRequest) {
       }
 
       if (toolName === 'news_search') {
+        const parsedOverrides = parsePolicyOverridesFromArgs(args);
+        if (parsedOverrides.error) {
+          return NextResponse.json(
+            buildJsonRpcError(id, -32602, parsedOverrides.error),
+            { status: 400, headers: CORS_HEADERS }
+          );
+        }
+        await loadSearchProfile(parsedOverrides.overrides, 'news');
         const data = await searchNews({
           query: args.query ? String(args.query) : undefined,
           topic: args.topic ? String(args.topic) : undefined,
           region: args.region ? String(args.region) as SearchRegion : undefined,
           access: (args.access as NewsAccessFilter) || 'free',
           acceptLanguage: req.headers.get('accept-language') || undefined,
+          policyOverrides: parsedOverrides.overrides,
           ...providerContext,
         });
 

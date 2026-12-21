@@ -3,6 +3,7 @@
 import React from 'react';
 import { History, Bookmark, Trash2, ArrowUpRight, Search } from 'lucide-react';
 import { LocalHistoryItem, SavedBookmark } from '@/lib/search-types';
+import { OpticalGlassPane, OpticalAperture } from './OpticalGlassPane';
 
 interface LocalHistoryWidgetProps {
   history: LocalHistoryItem[];
@@ -33,9 +34,9 @@ export function LocalHistoryWidget({
   };
 
   return (
-    <div className="rounded-3xl pharol-liquid-glass p-5 transition-colors">
-      <div className="flex items-center justify-between pb-3 border-b border-neutral-900/10 dark:border-white/10">
-        <div className="flex items-center gap-3 text-xs">
+    <OpticalGlassPane className="h-full p-6 transition-colors" contentClassName="h-full flex flex-col">
+      <div className="flex items-center justify-between pb-4">
+        <div className="flex items-center gap-3.5 text-sm">
           <button
             onClick={() => setTab('history')}
             className={`flex items-center gap-1.5 font-medium transition-colors whitespace-nowrap ${
@@ -44,9 +45,9 @@ export function LocalHistoryWidget({
                 : 'text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-300'
             }`}
           >
-            <History className="h-3.5 w-3.5" />
+            <History className="h-4 w-4" />
             <span>History</span>
-            <span className="font-mono text-[11px] tabular-nums text-neutral-400">
+            <span className="font-mono text-xs tabular-nums text-neutral-400">
               {history.length}
             </span>
           </button>
@@ -61,9 +62,9 @@ export function LocalHistoryWidget({
                 : 'text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-300'
             }`}
           >
-            <Bookmark className="h-3.5 w-3.5" />
+            <Bookmark className="h-4 w-4" />
             <span>Saved</span>
-            <span className="font-mono text-[11px] tabular-nums text-neutral-400">
+            <span className="font-mono text-xs tabular-nums text-neutral-400">
               {bookmarks.length}
             </span>
           </button>
@@ -72,43 +73,43 @@ export function LocalHistoryWidget({
         {tab === 'history' && history.length > 0 && (
           <button
             onClick={onClearHistory}
-            className="text-[11px] text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 flex items-center gap-1 transition-colors"
+            className="text-xs text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 flex items-center gap-1 transition-colors"
             title="Clear all browser search history"
           >
-            <Trash2 className="h-3 w-3" />
+            <Trash2 className="h-3.5 w-3.5" />
             <span>Clear</span>
           </button>
         )}
       </div>
 
-      <div className="pt-3">
+      <OpticalAperture density="text" className="flex-1 p-3 flex flex-col">
         {tab === 'history' ? (
           history.length === 0 ? (
-            <div className="py-6 text-center text-xs text-neutral-400 leading-relaxed">
+            <div className="flex-1 flex items-center justify-center py-8 px-4 text-center text-sm text-neutral-400 leading-[1.6] [text-wrap:pretty]">
               No recent searches yet. Queries remain locally in your browser.
             </div>
           ) : (
             <div className="space-y-1">
-              {history.slice(0, 5).map((item) => (
+              {history.slice(0, 6).map((item) => (
                 <div
                   key={item.id}
-                  className="group flex items-center justify-between rounded-md px-2 py-1.5 hover:bg-neutral-100/70 dark:hover:bg-neutral-800/50 transition-colors"
+                  className="group flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 hover:bg-neutral-900/5 dark:hover:bg-white/[0.05] transition-colors"
                 >
                   <button
                     onClick={() => onSelectQuery(item.query)}
-                    className="flex items-center gap-2 text-xs text-neutral-700 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white truncate text-left"
+                    className="flex items-center gap-2.5 text-sm text-neutral-700 dark:text-neutral-200 hover:text-neutral-950 dark:hover:text-white truncate text-left"
                   >
-                    <Search className="h-3 w-3 text-neutral-400 shrink-0" />
+                    <Search className="h-3.5 w-3.5 text-neutral-400 shrink-0" />
                     <span className="truncate">{item.query}</span>
                   </button>
-                  <div className="flex items-center gap-2 text-[11px] text-neutral-400 shrink-0">
+                  <div className="flex items-center gap-2 text-xs text-neutral-400 shrink-0">
                     <span className="tabular-nums">{formatTime(item.timestamp)}</span>
                     <button
                       onClick={() => onRemoveHistory(item.id)}
-                      className="opacity-0 group-hover:opacity-100 hover:text-neutral-800 dark:hover:text-neutral-200"
+                      className="opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 hover:text-neutral-800 dark:hover:text-neutral-200"
                       aria-label={`Remove ${item.query} from history`}
                     >
-                      <Trash2 className="h-3 w-3" />
+                      <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 </div>
@@ -116,28 +117,28 @@ export function LocalHistoryWidget({
             </div>
           )
         ) : bookmarks.length === 0 ? (
-          <div className="py-6 text-center text-xs text-neutral-400 leading-relaxed">
+          <div className="flex-1 flex items-center justify-center py-8 px-4 text-center text-sm text-neutral-400 leading-[1.6] [text-wrap:pretty]">
             No saved results yet. Save any result to access it locally.
           </div>
         ) : (
-          <div className="space-y-2.5">
-            {bookmarks.slice(0, 5).map((bm) => (
-              <div key={bm.id} className="text-left text-xs">
+          <div className="space-y-2.5 p-1">
+            {bookmarks.slice(0, 6).map((bm) => (
+              <div key={bm.id} className="text-left text-sm">
                 <a
                   href={bm.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="font-medium text-neutral-800 hover:text-neutral-950 hover:underline dark:text-neutral-200 dark:hover:text-white line-clamp-1 flex items-center gap-1"
+                  className="font-medium text-neutral-800 hover:text-neutral-950 hover:underline dark:text-neutral-100 dark:hover:text-white line-clamp-1 flex items-center gap-1.5"
                 >
                   <span className="truncate">{bm.title}</span>
-                  <ArrowUpRight className="h-3 w-3 text-neutral-400 shrink-0" />
+                  <ArrowUpRight className="h-3.5 w-3.5 text-neutral-400 shrink-0" />
                 </a>
-                <div className="text-[11px] text-neutral-400 truncate font-mono">{bm.url}</div>
+                <div className="text-xs text-neutral-400 truncate font-mono mt-0.5">{bm.url}</div>
               </div>
             ))}
           </div>
         )}
-      </div>
-    </div>
+      </OpticalAperture>
+    </OpticalGlassPane>
   );
 }

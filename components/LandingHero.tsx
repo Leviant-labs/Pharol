@@ -137,18 +137,18 @@ export function LandingHero({
   ];
 
   return (
-    <div className="mx-auto max-w-6xl px-4 pt-12 pb-16 sm:px-6 sm:pt-20">
+    <div className="mx-auto max-w-7xl px-5 pt-14 pb-20 sm:px-8 sm:pt-24">
       {/* Centered Architectural Search Hero */}
-      <div className="mx-auto max-w-2xl text-center">
-        <h1 className="text-4xl sm:text-5xl font-bold tracking-tight text-neutral-950 dark:text-white [text-wrap:balance]">
+      <div className="mx-auto max-w-3xl text-center">
+        <h1 className="text-[clamp(3rem,2.2rem+2.6vw,4.75rem)] leading-[1.04] font-bold tracking-[-0.035em] text-neutral-950 dark:text-white [text-wrap:balance]">
           Pharol
         </h1>
-        <p className="mt-3 text-sm text-neutral-500 dark:text-neutral-400">
+        <p className="mt-4 text-base sm:text-[1.0625rem] leading-[1.5] text-neutral-600 dark:text-neutral-300/90 [text-wrap:pretty]">
           Private metasearch · Keyless multi-engine ranking · Zero server retention
         </p>
 
         {/* Search Input */}
-        <div ref={containerRef} className="relative mt-8">
+        <div ref={containerRef} className="relative mt-9 sm:mt-10">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -175,7 +175,7 @@ export function LandingHero({
                 onKeyDown={handleKeyDown}
                 placeholder={`Search ${category === 'all' ? 'the web, papers, code, news' : category}...`}
                 aria-label="Search query"
-                className="w-full rounded-full pharol-glass-inset py-3.5 pl-12 pr-32 text-[15px] text-neutral-900 placeholder:text-neutral-400 focus:border-white/50 focus:outline-none focus:ring-2 focus:ring-sky-500/20 dark:text-neutral-100 dark:placeholder:text-neutral-400 dark:focus:border-white/40 dark:focus:ring-sky-400/20 transition-all"
+                className="w-full squircle-lg pharol-liquid-dock py-2.5 sm:py-3 pl-11 pr-32 text-[0.9375rem] sm:text-base text-neutral-900 placeholder:text-neutral-400 focus:border-sky-400/35 focus:outline-none focus:ring-2 focus:ring-sky-400/15 dark:text-[#eef3f8] dark:placeholder:text-neutral-400 dark:focus:border-sky-300/25 dark:focus:ring-sky-400/15 transition-all"
                 autoFocus
               />
               {query && (
@@ -193,7 +193,7 @@ export function LandingHero({
               )}
               <button
                 type="submit"
-                className="absolute inset-y-1.5 right-1.5 flex items-center gap-1.5 rounded-full pharol-liquid-btn px-5 text-xs font-medium"
+                className="absolute inset-y-1 right-1 flex items-center gap-1.5 squircle-md pharol-liquid-btn px-4 sm:px-5 text-[0.8125rem] sm:text-sm font-medium"
               >
                 <span>Search</span>
                 <ArrowRight className="h-3.5 w-3.5" />
@@ -202,7 +202,7 @@ export function LandingHero({
           </form>
 
           {showSuggestions && suggestions.length > 0 && (
-            <div className="absolute left-0 right-0 top-full z-30 mt-2 overflow-hidden rounded-3xl pharol-reader-glass pharol-liquid-iridescent text-left">
+            <div className="absolute left-0 right-0 top-full z-30 mt-2.5 overflow-hidden squircle-xl pharol-reader-glass pharol-liquid-iridescent text-left">
               {suggestions.map((item, idx) => (
                 <button
                   key={idx}
@@ -212,13 +212,13 @@ export function LandingHero({
                     setShowSuggestions(false);
                     onSearch(item, category);
                   }}
-                  className={`w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-left transition-colors ${
+                  className={`w-full flex items-center gap-3 px-5 py-3 text-[0.9375rem] text-left transition-colors ${
                     idx === selectedIndex
                       ? 'bg-neutral-900/10 text-neutral-950 dark:bg-white/10 dark:text-white'
                       : 'text-neutral-700 hover:bg-neutral-900/5 dark:text-neutral-300 dark:hover:bg-white/5'
                   }`}
                 >
-                  <Search className="h-3.5 w-3.5 text-neutral-400 shrink-0" />
+                  <Search className="h-4 w-4 text-neutral-400 shrink-0" />
                   <span className="truncate">{item}</span>
                 </button>
               ))}
@@ -227,7 +227,7 @@ export function LandingHero({
         </div>
 
         {/* Clean inline operator & !bang shortcuts */}
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-xs text-neutral-500 dark:text-neutral-400">
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[0.8125rem] text-neutral-500 dark:text-neutral-400">
           <span>Operators:</span>
           {quickOperators.map((op) => (
             <button
@@ -239,14 +239,14 @@ export function LandingHero({
                 onUpdateQuery(clean);
                 inputRef.current?.focus();
               }}
-              className="font-mono text-[11px] text-neutral-600 hover:text-neutral-950 hover:underline dark:text-neutral-400 dark:hover:text-white transition-colors"
+              className="font-mono text-[0.8125rem] text-neutral-600 hover:text-neutral-950 hover:underline dark:text-neutral-300/85 dark:hover:text-white transition-colors"
             >
               {op.label}
             </button>
           ))}
         </div>
 
-        <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-xs text-neutral-500 dark:text-neutral-400">
+        <div className="mt-2.5 flex flex-wrap items-center justify-center gap-x-3.5 gap-y-2 text-[0.8125rem] text-neutral-500 dark:text-neutral-400">
           <span>!Bangs:</span>
           {[
             { bang: '!gh', title: 'GitHub repositories' },
@@ -275,10 +275,10 @@ export function LandingHero({
                 onUpdateQuery(already ? stripped : stripped ? `${stripped} ${b.bang}` : `${b.bang} `);
                 inputRef.current?.focus();
               }}
-              className={`font-mono text-[11px] transition-colors hover:underline ${
+              className={`font-mono text-[0.8125rem] transition-colors hover:underline ${
                 new RegExp(`(?:^|\\s)${b.bang}(?=\\s|$)`, 'i').test(query)
                   ? 'font-semibold text-neutral-950 dark:text-white underline'
-                  : 'text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white'
+                  : 'text-neutral-600 hover:text-neutral-950 dark:text-neutral-300/85 dark:hover:text-white'
               }`}
             >
               {b.bang}
@@ -287,29 +287,35 @@ export function LandingHero({
         </div>
       </div>
 
-      {/* Local Briefing Strip */}
-      <div className="mt-16 pt-8 border-t border-neutral-900/10 dark:border-white/15">
-        <div className="flex items-center justify-between mb-5 text-xs text-neutral-500 dark:text-neutral-400">
-          <span className="font-medium text-neutral-800 dark:text-neutral-200">
+      {/* Local Briefing Strip — floats directly in Layer 0 negative space without a divider bar */}
+      <div className="mt-20 sm:mt-24 pt-2">
+        <div className="flex items-center justify-between mb-6 px-1 text-sm text-neutral-500 dark:text-neutral-400">
+          <span className="font-semibold text-neutral-800 dark:text-neutral-100">
             Local Briefing
           </span>
-          <span>Stored strictly in browser cache</span>
+          <span className="text-[0.8125rem]">Stored strictly in browser cache</span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-start">
-          <WeatherWidget region={region} />
-          <NewsWidget
-            region={region}
-            onSearchQuery={(q) => onSearch(q, 'news')}
-            onReadArticle={(item) => setActiveReaderItem(item)}
-          />
-          <LocalHistoryWidget
-            history={history}
-            bookmarks={bookmarks}
-            onSelectQuery={(q) => onSearch(q, category)}
-            onRemoveHistory={onRemoveHistory}
-            onClearHistory={onClearHistory}
-          />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+          <div className="lg:col-span-3 flex flex-col">
+            <WeatherWidget region={region} />
+          </div>
+          <div className="lg:col-span-5 flex flex-col">
+            <NewsWidget
+              region={region}
+              onSearchQuery={(q) => onSearch(q, 'news')}
+              onReadArticle={(item) => setActiveReaderItem(item)}
+            />
+          </div>
+          <div className="lg:col-span-4 flex flex-col">
+            <LocalHistoryWidget
+              history={history}
+              bookmarks={bookmarks}
+              onSelectQuery={(q) => onSearch(q, category)}
+              onRemoveHistory={onRemoveHistory}
+              onClearHistory={onClearHistory}
+            />
+          </div>
         </div>
       </div>
 

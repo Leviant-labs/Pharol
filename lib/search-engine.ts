@@ -1,3 +1,22 @@
+import { parseMcpJsonRpcEnvelope } from './providers/http';
+import { REGIONAL_OPEN_WIRE_DOMAINS } from './providers/news/wire-domains';
+import {
+  CATEGORY_ENGINE_WEIGHTS,
+  computeLexicalBoost,
+  computeRecencyBoost,
+  computeRegionalDomainBoost,
+  DIRECT_WIRE_DEFAULT_WEIGHTS,
+  extractDomain,
+  fuseAndRankResults,
+  getDisplayUrl,
+  isFreshnessSensitiveQuery,
+  normalizeUrl,
+  parseApproximateTimestamp,
+  prepareLexicalQuery,
+  resolveLogicalDomain,
+  type FusionConfig,
+  type RankOptions,
+} from './search/fusion';
 import {
   AccessType,
   BangDefinition,
@@ -10,9 +29,28 @@ import {
   TimeRange,
 } from './search-types';
 
+export {
+  CATEGORY_ENGINE_WEIGHTS,
+  computeLexicalBoost,
+  computeRecencyBoost,
+  computeRegionalDomainBoost,
+  DIRECT_WIRE_DEFAULT_WEIGHTS,
+  extractDomain,
+  fuseAndRankResults,
+  getDisplayUrl,
+  isFreshnessSensitiveQuery,
+  normalizeUrl,
+  parseApproximateTimestamp,
+  parseMcpJsonRpcEnvelope,
+  prepareLexicalQuery,
+  resolveLogicalDomain,
+  type FusionConfig,
+  type RankOptions,
+};
+
 export const BANG_SHORTCUTS: BangDefinition[] = [
   { bang: '!gh', label: 'GitHub', category: 'code', engines: ['github'], sectionHint: 'repos', description: 'Search GitHub repositories' },
-  { bang: '!docs', label: 'Docs & MCP', category: 'code', engines: ['exa-code', 'context7', 'gitmcp', 'mdn', 'firecrawl-dev'], sectionHint: 'docs', description: 'Search library docs & keyless MCP context' },
+  { bang: '!docs', label: 'Docs & MCP', category: 'code', engines: ['parallel', 'exa', 'context7', 'mdn'], sectionHint: 'docs', description: 'Search library docs & keyless MCP context' },
   { bang: '!deepwiki', label: 'Repo Wikis', category: 'code', engines: ['deepwiki', 'github'], sectionHint: 'wikis', description: 'Search DeepWiki & Google Code Wiki architecture' },
   { bang: '!pkg', label: 'Packages', category: 'code', engines: ['npm', 'crates', 'pypi'], sectionHint: 'packages', description: 'Search npm, Crates.io, and PyPI registries' },
   { bang: '!so', label: 'Stack Overflow', category: 'code', engines: ['stackoverflow'], sectionHint: 'qa', description: 'Search Stack Overflow Q&A' },
@@ -161,66 +199,6 @@ export function parseSearchSyntax(rawQuery: string): ParsedQuery {
   };
 }
 
-export function parseApproximateTimestamp(
-  publishedDate?: string,
-  nowMs: number = Date.now()
-): number | null {
-  if (!publishedDate) return null;
-  const trimmed = publishedDate.trim();
-  if (!trimmed) return null;
-
-  if (/^(?:today|hoje|just now|agora)$/i.test(trimmed)) {
-    return nowMs;
-  }
-  if (/^(?:yesterday|ontem)$/i.test(trimmed)) {
-    return nowMs - 86_400_000;
-  }
-  if (/^\d{4}$/.test(trimmed)) {
-    return new Date(`${trimmed}-06-15T00:00:00Z`).getTime();
-  }
-
-  const relEn = trimmed.match(/^(\d+)\s+(minute|hour|day|week|month|year)s?\s+ago$/i);
-  if (relEn) {
-    const val = Number(relEn[1]);
-    const unit = relEn[2].toLowerCase();
-    const mult =
-      unit === 'minute'
-        ? 60_000
-        : unit === 'hour'
-        ? 3_600_000
-        : unit === 'day'
-        ? 86_400_000
-        : unit === 'week'
-        ? 7 * 86_400_000
-        : unit === 'month'
-        ? 30 * 86_400_000
-        : 365 * 86_400_000;
-    return nowMs - val * mult;
-  }
-
-  const relPt = trimmed.match(/^há\s+(\d+)\s+(minuto|hora|dia|semana|mês|mes|ano)s?$/i);
-  if (relPt) {
-    const val = Number(relPt[1]);
-    const unit = relPt[2].toLowerCase();
-    const mult =
-      unit === 'minuto'
-        ? 60_000
-        : unit === 'hora'
-        ? 3_600_000
-        : unit === 'dia'
-        ? 86_400_000
-        : unit === 'semana'
-        ? 7 * 86_400_000
-        : unit.startsWith('m')
-        ? 30 * 86_400_000
-        : 365 * 86_400_000;
-    return nowMs - val * mult;
-  }
-
-  const parsed = Date.parse(trimmed);
-  return Number.isNaN(parsed) ? null : parsed;
-}
-
 /**
  * Enforces parsed search operators (site, filetype, exactPhrases, inTitle, excludedTerms)
  * and optional timeRange window on aggregated search results.
@@ -295,57 +273,6 @@ export function filterResultsBySyntax(
 }
 
 /**
- * Normalizes a URL: strips tracking parameters, hash, www prefix,
- * and trailing slash for reliable deduplication across engines.
- */
-export function normalizeUrl(urlStr: string): string {
-  try {
-    const parsed = new URL(urlStr);
-    parsed.hash = '';
-    parsed.hostname = parsed.hostname.replace(/^www\./, '').toLowerCase();
-
-    const trackingParams = [
-      'utm_source',
-      'utm_medium',
-      'utm_campaign',
-      'utm_term',
-      'utm_content',
-      'fbclid',
-      'gclid',
-      'msclkid',
-      'ref',
-      'source',
-      'spm',
-      'ocid',
-      'ncid',
-    ];
-
-    for (const param of trackingParams) {
-      parsed.searchParams.delete(param);
-    }
-
-    let normalized = parsed.toString();
-    if (normalized.endsWith('/')) {
-      normalized = normalized.slice(0, -1);
-    }
-    return normalized;
-  } catch {
-    return urlStr.trim().replace(/\/$/, '');
-  }
-}
-
-/**
- * Extracts clean hostname without www.
- */
-export function extractDomain(urlStr: string): string {
-  try {
-    return new URL(urlStr).hostname.replace(/^www\./, '').toLowerCase();
-  } catch {
-    return urlStr;
-  }
-}
-
-/**
  * Unwraps Bing News / Bing Web apiclick redirect links into direct publisher URLs.
  */
 export function extractBingTargetUrl(rawUrl: string): string {
@@ -372,386 +299,15 @@ export function extractBingTargetUrl(rawUrl: string): string {
 }
 
 /**
- * Formats a clean display domain/breadcrumb
- */
-export function getDisplayUrl(urlStr: string): string {
-  try {
-    const parsed = new URL(urlStr);
-    const domain = parsed.hostname.replace(/^www\./, '');
-    const pathname = parsed.pathname;
-    if (pathname && pathname !== '/') {
-      const parts = pathname.split('/').filter(Boolean).slice(0, 2);
-      return parts.length > 0 ? `${domain} › ${parts.join(' › ')}` : domain;
-    }
-    return domain;
-  } catch {
-    return urlStr;
-  }
-}
-
-const ENGINE_WEIGHTS: Record<string, number> = {
-  duckduckgo: 1.25,
-  bing: 1.2,
-  wikipedia: 1.18,
-  wikidata: 1.12,
-  exa: 1.22,
-  'exa-code': 1.28,
-  context7: 1.24,
-  gitmcp: 1.22,
-  deepwiki: 1.2,
-  'google-code-wiki': 1.18,
-  opendeepwiki: 1.18,
-  mdn: 1.2,
-  'firecrawl-dev': 1.16,
-  npm: 1.08,
-  crates: 1.08,
-  pypi: 1.08,
-  parallel: 1.2,
-  tavily: 1.2,
-  firecrawl: 1.16,
-  keenable: 1.16,
-  tinyfish: 1.14,
-  freeserp: 1.1,
-  openalex: 1.2,
-  semanticscholar: 1.22,
-  europepmc: 1.16,
-  pubmed: 1.14,
-  openaire: 1.14,
-  arxiv: 1.12,
-  inspire: 1.08,
-  crossref: 1.05,
-  hal: 1.04,
-  datacite: 1.04,
-  core: 1.12,
-  github: 1.14,
-  stackoverflow: 1.12,
-  hackernews: 0.98,
-  marginalia: 0.92,
-  'duckduckgo-news': 1.2,
-  'bing-news': 1.15,
-  'firecrawl-news': 1.18,
-  'tavily-news': 1.18,
-  'tinyfish-news': 1.14,
-  bbc: 1.1,
-  npr: 1.08,
-  guardian: 1.08,
-  arstechnica: 1.05,
-  rtp: 1.14,
-  observador: 1.1,
-  eco: 1.08,
-  noticiasaominuto: 1.06,
-  publico: 1.06,
-  openverse: 1.05,
-  wikimedia: 1.0,
-  youtube: 1.05,
-  'internet-archive': 0.95,
-};
-
-const CATEGORY_ENGINE_WEIGHTS: Partial<Record<SearchCategory, Record<string, number>>> = {
-  science: {
-    openalex: 1.32,
-    semanticscholar: 1.3,
-    europepmc: 1.24,
-    pubmed: 1.22,
-    openaire: 1.2,
-    arxiv: 1.18,
-    inspire: 1.15,
-    core: 1.15,
-    crossref: 1.1,
-    hal: 1.08,
-    datacite: 1.06,
-    wikipedia: 0.35,
-  },
-  code: {
-    'exa-code': 1.32,
-    context7: 1.28,
-    gitmcp: 1.26,
-    mdn: 1.24,
-    deepwiki: 1.24,
-    'google-code-wiki': 1.2,
-    opendeepwiki: 1.2,
-    github: 1.2,
-    stackoverflow: 1.18,
-    'firecrawl-dev': 1.16,
-    npm: 1.1,
-    crates: 1.1,
-    pypi: 1.1,
-    hackernews: 1.0,
-  },
-};
-
-function getEngineWeight(engine: string, category?: SearchCategory): number {
-  const key = engine.toLowerCase();
-  const catWeight = category ? CATEGORY_ENGINE_WEIGHTS[category]?.[key] : undefined;
-  if (catWeight !== undefined) return catWeight;
-  return ENGINE_WEIGHTS[key] ?? 1.0;
-}
-
-interface PreparedLexicalQuery {
-  trimmedLower: string;
-  terms: string[];
-}
-
-function prepareLexicalQuery(query?: string): PreparedLexicalQuery | null {
-  if (!query) return null;
-  const trimmedLower = query.toLowerCase().trim();
-  const terms = trimmedLower
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter((t) => t.length > 1);
-  if (terms.length === 0) return null;
-  return { trimmedLower, terms };
-}
-
-function computeLexicalBoost(
-  title: string,
-  snippet: string,
-  prepared: PreparedLexicalQuery | null
-): number {
-  if (!prepared) return 0;
-  const { terms, trimmedLower } = prepared;
-  const lowerTitle = title.toLowerCase();
-  const lowerSnippet = snippet.toLowerCase();
-  let matchedTitle = 0;
-  let matchedSnippet = 0;
-
-  for (const term of terms) {
-    if (lowerTitle.includes(term)) matchedTitle++;
-    if (lowerSnippet.includes(term)) matchedSnippet++;
-  }
-
-  const titleRatio = matchedTitle / terms.length;
-  const snippetRatio = matchedSnippet / terms.length;
-  const exactBonus = lowerTitle.includes(trimmedLower) ? 1.2 : 0;
-
-  return titleRatio * 1.6 + snippetRatio * 0.6 + exactBonus;
-}
-
-export function isFreshnessSensitiveQuery(query?: string): boolean {
-  if (!query) return false;
-  return /\b(202[4-9]|today|hoje|latest|recent|breaking|news|not[íi]cias|atual|elei[çc][õo]es|election|prime minister|primeiro[- ]ministro|president|presidente|price|pre[çc]o|release|update|score|montenegro)\b/i.test(
-    query
-  );
-}
-
-export function computeRegionalDomainBoost(url: string, regionCode?: string): number {
-  if (!regionCode || regionCode === 'global' || regionCode === 'auto' || regionCode === 'en-US') {
-    return 0;
-  }
-  const domain = extractDomain(url);
-  if (!domain) return 0;
-
-  if (regionCode === 'pt-PT') {
-    if (
-      domain.endsWith('.pt') ||
-      domain === 'pt.wikipedia.org' ||
-      domain === 'noticiasaominuto.com' ||
-      domain === 'jornaleconomico.sapo.pt' ||
-      domain === 'eco.sapo.pt'
-    ) {
-      return 1.4;
-    }
-    return 0;
-  }
-
-  if (regionCode === 'pt-BR') {
-    return domain.endsWith('.br') || domain === 'pt.wikipedia.org' ? 1.4 : 0;
-  }
-  if (regionCode === 'es-ES') {
-    return domain.endsWith('.es') || domain === 'es.wikipedia.org' ? 1.3 : 0;
-  }
-  if (regionCode === 'fr-FR') {
-    return domain.endsWith('.fr') || domain === 'fr.wikipedia.org' ? 1.3 : 0;
-  }
-  if (regionCode === 'de-DE') {
-    return domain.endsWith('.de') || domain === 'de.wikipedia.org' ? 1.3 : 0;
-  }
-  if (regionCode === 'en-GB') {
-    return domain.endsWith('.uk') || domain === 'bbc.co.uk' || domain === 'theguardian.com' ? 1.1 : 0;
-  }
-  return 0;
-}
-
-export function computeRecencyBoost(
-  publishedDate: string | undefined,
-  category: string,
-  freshnessSensitive: boolean,
-  nowMs: number = Date.now()
-): number {
-  const ts = parseApproximateTimestamp(publishedDate, nowMs);
-  if (ts === null) return 0;
-
-  const ageHours = Math.max(0, (nowMs - ts) / 3_600_000);
-  const weight = category === 'news' || freshnessSensitive ? 1.0 : 0.4;
-
-  if (ageHours <= 48) return 2.6 * weight;
-  if (ageHours <= 24 * 7) return 1.8 * weight;
-  if (ageHours <= 24 * 30) return 0.9 * weight;
-  if (ageHours <= 24 * 180) return 0.25 * weight;
-  if (ageHours > 24 * 365 * 2 && (category === 'news' || freshnessSensitive)) {
-    return -0.7;
-  }
-  return 0;
-}
-
-export interface RankOptions {
-  category?: SearchCategory;
-  regionCode?: string;
-  timeRange?: TimeRange;
-  nowMs?: number;
-}
-
-/**
- * Deduplicates search results from multiple keyless engines and ranks them
- * using SearXNG-style Reciprocal Rank Fusion (RRF), multi-engine consensus,
- * category-aware engine weight, lexical query relevance, recency decay,
- * citation/star authority, regional authority, and domain diversity dampening.
+ * Deduplicates and ranks metasearch results via `fuseAndRankResults` (`lib/search/fusion.ts`).
  */
 export function deduplicateAndRank(
   results: SearchResult[],
   query?: string,
-  options: RankOptions = {}
+  options: RankOptions = {},
+  fusionConfig?: Partial<FusionConfig>
 ): SearchResult[] {
-  interface RankedEntry {
-    result: SearchResult;
-    rrfScore: number;
-    engineCount: number;
-    engines: string[];
-  }
-
-  const nowMs = options.nowMs ?? Date.now();
-  const preparedQuery = prepareLexicalQuery(query);
-  const freshnessSensitive =
-    isFreshnessSensitiveQuery(query) || Boolean(options.timeRange && options.timeRange !== 'all');
-  const map = new Map<string, RankedEntry>();
-
-  // Track position per engine if rankPosition wasn't explicitly set
-  const engineAutoPos = new Map<string, number>();
-
-  for (const item of results) {
-    const norm = normalizeUrl(item.url);
-    if (!norm) continue;
-
-    const eng = item.engine.toLowerCase();
-    const pos =
-      typeof item.rankPosition === 'number'
-        ? item.rankPosition
-        : engineAutoPos.get(eng) ?? 0;
-    engineAutoPos.set(eng, (engineAutoPos.get(eng) ?? 0) + 1);
-
-    const effectiveCategory = options.category || item.category;
-    const weight = getEngineWeight(eng, effectiveCategory);
-    // RRF contribution: position 0 gets highest, decaying smoothly across ranks
-    const rrfContribution = (12 / (pos + 4)) * weight;
-
-    if (map.has(norm)) {
-      const entry = map.get(norm)!;
-      entry.rrfScore += rrfContribution;
-
-      if (!entry.engines.includes(item.engine)) {
-        entry.engines.push(item.engine);
-        entry.engineCount += 1;
-        // Multi-engine consensus bonus
-        entry.rrfScore += 1.5;
-        entry.result.engine = entry.engines.join(', ');
-      }
-
-      if (item.snippet.length > entry.result.snippet.length && !item.snippet.startsWith('http')) {
-        entry.result.snippet = item.snippet;
-      }
-      if (!entry.result.publishedDate && item.publishedDate) {
-        entry.result.publishedDate = item.publishedDate;
-      }
-      if (!entry.result.thumbnail && item.thumbnail) {
-        entry.result.thumbnail = item.thumbnail;
-      }
-      if (!entry.result.pdfUrl && item.pdfUrl) {
-        entry.result.pdfUrl = item.pdfUrl;
-      }
-      if (!entry.result.doi && item.doi) {
-        entry.result.doi = item.doi;
-      }
-      if (!entry.result.tldr && item.tldr) {
-        entry.result.tldr = item.tldr;
-      }
-      if (item.citations !== undefined && (entry.result.citations === undefined || item.citations > entry.result.citations)) {
-        entry.result.citations = item.citations;
-      }
-      if (!entry.result.codeSection && item.codeSection) {
-        entry.result.codeSection = item.codeSection;
-      }
-      if (!entry.result.scienceSection && item.scienceSection) {
-        entry.result.scienceSection = item.scienceSection;
-      }
-      if (!entry.result.wikiUrls && item.wikiUrls) {
-        entry.result.wikiUrls = item.wikiUrls;
-      }
-      if (!entry.result.mcpUrl && item.mcpUrl) {
-        entry.result.mcpUrl = item.mcpUrl;
-      }
-      if (!entry.result.installCommand && item.installCommand) {
-        entry.result.installCommand = item.installCommand;
-        entry.result.packageName = item.packageName;
-        entry.result.version = item.version;
-      }
-    } else {
-      const lexicalBoost = computeLexicalBoost(item.title, item.snippet, preparedQuery);
-      const explicitBonus = item.score ? Math.min(item.score, 5) * 0.15 : 0;
-      const recencyBoost = computeRecencyBoost(
-        item.publishedDate,
-        item.category,
-        freshnessSensitive,
-        nowMs
-      );
-      const regionBoost = computeRegionalDomainBoost(item.url, options.regionCode);
-      const citationBoost =
-        effectiveCategory === 'science' && typeof item.citations === 'number' && item.citations > 0
-          ? Math.min(1.6, Math.log10(item.citations + 1) * 0.35)
-          : 0;
-      const openPdfBoost =
-        effectiveCategory === 'science' && item.pdfUrl ? 0.35 : 0;
-      const starBoost =
-        effectiveCategory === 'code' && typeof item.stars === 'number' && item.stars > 0
-          ? Math.min(1.2, Math.log10(item.stars + 1) * 0.22)
-          : 0;
-
-      map.set(norm, {
-        result: {
-          ...item,
-          displayedUrl: item.displayedUrl || getDisplayUrl(item.url),
-        },
-        rrfScore:
-          rrfContribution +
-          lexicalBoost +
-          explicitBonus +
-          recencyBoost +
-          regionBoost +
-          citationBoost +
-          openPdfBoost +
-          starBoost,
-        engineCount: 1,
-        engines: [item.engine],
-      });
-    }
-  }
-
-  // Apply gentle domain diversity dampening so one host doesn't flood top results
-  const entries = Array.from(map.values()).sort((a, b) => b.rrfScore - a.rrfScore);
-  const domainCounts = new Map<string, number>();
-
-  for (const entry of entries) {
-    const domain = extractDomain(entry.result.url);
-    const seen = domainCounts.get(domain) || 0;
-    domainCounts.set(domain, seen + 1);
-    if (seen >= 2) {
-      entry.rrfScore *= Math.pow(0.82, seen - 1);
-    }
-    entry.result.score = Number(entry.rrfScore.toFixed(3));
-  }
-
-  return entries
-    .sort((a, b) => (b.result.score || 0) - (a.result.score || 0))
-    .map((e) => e.result);
+  return fuseAndRankResults(results, query, options, fusionConfig);
 }
 
 /**
@@ -1171,6 +727,7 @@ export const OPEN_WIRE_DOMAINS = [
   'noticiasaominuto.com',
   'eco.sapo.pt',
   'portugal.gov.pt',
+  ...REGIONAL_OPEN_WIRE_DOMAINS,
 ];
 
 export const SUBSCRIPTION_DOMAINS = [
@@ -1222,7 +779,7 @@ export function filterNewsByAccess(
 ): SearchResult[] {
   const annotated = items.map((item) => ({
     ...item,
-    accessType: item.accessType || classifySourceAccess(item.url),
+    accessType: item.accessType || classifySourceAccess(item.publisherUrl || item.url),
   }));
 
   if (mode === 'all') return annotated;
@@ -1262,43 +819,9 @@ export function cleanMarkdownSnippet(raw: string, maxLen = 280): string {
  * returning the inner text string from `result.content[0].text` (or null).
  */
 export function parseMcpJsonRpcPayload(rawBody: string): string | null {
-  if (!rawBody) return null;
-  const trimmed = rawBody.trim();
-
-  const extractContentText = (obj: any): string | null => {
-    if (obj?.error || obj?.result?.isError === true) return null;
-    const content = obj?.result?.content;
-    if (Array.isArray(content)) {
-      const textItem = content.find((c: any) => c && typeof c.text === 'string');
-      if (textItem) return textItem.text;
-    }
-    return null;
-  };
-
-  if (trimmed.startsWith('{')) {
-    try {
-      return extractContentText(JSON.parse(trimmed));
-    } catch {
-      return null;
-    }
-  }
-
-  // SSE stream framing: collect `data:` lines
-  const lines = trimmed.split(/\r?\n/);
-  for (const line of lines) {
-    if (line.startsWith('data:')) {
-      const jsonPart = line.slice(5).trim();
-      if (!jsonPart) continue;
-      try {
-        const text = extractContentText(JSON.parse(jsonPart));
-        if (text) return text;
-      } catch {
-        // continue
-      }
-    }
-  }
-
-  return null;
+  const envelope = parseMcpJsonRpcEnvelope(rawBody);
+  if (envelope.isError || envelope.rpcError) return null;
+  return envelope.text;
 }
 
 export interface ExaParsedResult {

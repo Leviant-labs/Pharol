@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { SearchRegion, WeatherData } from '@/lib/search-types';
 import { setStoredWeatherCity } from '@/lib/local-storage';
+import { OpticalGlassPane, OpticalAperture } from './OpticalGlassPane';
 
 const REGION_DEFAULT_CITY: Record<Exclude<SearchRegion, 'auto'>, string> = {
   'pt-PT': 'Lisbon',
@@ -154,49 +155,49 @@ export function WeatherWidget({ region = 'auto' }: WeatherWidgetProps) {
   const getWeatherIcon = (text: string) => {
     const t = text.toLowerCase();
     if (t.includes('rain') || t.includes('drizzle')) {
-      return <CloudRain className="h-5 w-5 text-neutral-600 dark:text-neutral-400" />;
+      return <CloudRain className="h-7 w-7 text-sky-600 dark:text-sky-300" />;
     }
     if (t.includes('clear') || t.includes('sunny')) {
-      return <Sun className="h-5 w-5 text-neutral-700 dark:text-neutral-300" />;
+      return <Sun className="h-7 w-7 text-amber-500 dark:text-amber-300" />;
     }
-    return <Cloud className="h-5 w-5 text-neutral-600 dark:text-neutral-400" />;
+    return <Cloud className="h-7 w-7 text-neutral-600 dark:text-neutral-300" />;
   };
 
   return (
-    <div className="rounded-3xl pharol-liquid-glass p-5 transition-colors">
-      <div className="flex items-center justify-between pb-3 border-b border-neutral-900/10 dark:border-white/10">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-neutral-900 dark:text-neutral-100 min-w-0">
-          <MapPin className="h-3.5 w-3.5 text-neutral-500 shrink-0" />
+    <OpticalGlassPane className="h-full p-6 transition-colors" contentClassName="h-full flex flex-col justify-between">
+      <div className="flex items-center justify-between pb-4">
+        <div className="flex items-center gap-2 text-sm font-semibold text-neutral-900 dark:text-neutral-100 min-w-0">
+          <MapPin className="h-4 w-4 text-neutral-500 dark:text-neutral-400 shrink-0" />
           {isEditing ? (
-            <form onSubmit={handleCitySubmit} className="flex items-center gap-1">
+            <form onSubmit={handleCitySubmit} className="flex items-center gap-1.5">
               <input
                 type="text"
                 value={inputCity}
                 onChange={(e) => setInputCity(e.target.value)}
                 placeholder="City name"
-                className="w-28 rounded border border-neutral-300 px-1.5 py-0.5 text-xs text-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                className="w-32 squircle-xs border border-neutral-300 px-2.5 py-1 text-sm text-neutral-900 dark:border-white/15 dark:bg-[#040507]/80 dark:text-neutral-100 focus:outline-none"
                 autoFocus
               />
               <button type="submit" aria-label="Save city" className="text-neutral-600 hover:text-neutral-950 dark:text-neutral-400">
-                <Check className="h-3.5 w-3.5" />
+                <Check className="h-4 w-4" />
               </button>
             </form>
           ) : (
             <button
               type="button"
               onClick={() => setIsEditing(true)}
-              className="hover:underline flex items-center gap-1 truncate"
+              className="hover:underline flex items-center gap-1.5 truncate"
               title="Click to change local weather city"
             >
               <span className="truncate">{weather?.city || city}</span>
               {weather?.country && (
-                <span className="text-[11px] font-normal text-neutral-400 shrink-0">· {weather.country}</span>
+                <span className="text-xs font-normal text-neutral-400 shrink-0">· {weather.country}</span>
               )}
             </button>
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={handleUseLocation}
@@ -204,12 +205,12 @@ export function WeatherWidget({ region = 'auto' }: WeatherWidgetProps) {
             aria-label="Use my location"
             title="Use current browser location"
           >
-            <LocateFixed className="h-3.5 w-3.5" />
+            <LocateFixed className="h-4 w-4" />
           </button>
           <button
             type="button"
             onClick={() => setTempUnit(tempUnit === 'C' ? 'F' : 'C')}
-            className="text-[11px] font-mono text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-200"
+            className="text-xs font-mono text-neutral-500 hover:text-neutral-900 dark:text-neutral-300 dark:hover:text-white"
           >
             °{tempUnit}
           </button>
@@ -219,54 +220,58 @@ export function WeatherWidget({ region = 'auto' }: WeatherWidgetProps) {
             className="text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 transition-colors"
             aria-label="Refresh weather"
           >
-            <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>
 
       {geoStatus && (
-        <div className="pt-2 text-[11px] text-amber-600 dark:text-amber-400">{geoStatus}</div>
+        <div className="pb-2.5 text-xs text-amber-600 dark:text-amber-400">{geoStatus}</div>
       )}
 
       {loading && !weather ? (
-        <div className="py-8 text-center text-xs text-neutral-400">Loading forecast...</div>
+        <OpticalAperture density="display" className="flex-1 flex items-center justify-center p-6 text-center text-sm text-neutral-400">
+          Loading forecast...
+        </OpticalAperture>
       ) : weather ? (
-        <div className="pt-3.5">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              {getWeatherIcon(weather.weatherText)}
-              <div>
-                <div className="text-2xl font-bold tracking-tight text-neutral-950 dark:text-white tabular-nums">
-                  {convertTemp(weather.temperature)}°{tempUnit}
-                </div>
-                <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                  {weather.weatherText}
+        <div className="flex-1 flex flex-col justify-between">
+          <OpticalAperture density="display" className="p-5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3.5">
+                {getWeatherIcon(weather.weatherText)}
+                <div>
+                  <div className="text-4xl font-bold tracking-tight text-neutral-950 dark:text-white tabular-nums leading-none">
+                    {convertTemp(weather.temperature)}°{tempUnit}
+                  </div>
+                  <div className="mt-1.5 text-sm text-neutral-600 dark:text-neutral-300">
+                    {weather.weatherText}
+                  </div>
                 </div>
               </div>
             </div>
 
-            <div className="text-right text-[11px] text-neutral-500 dark:text-neutral-400 space-y-1">
-              <div className="flex items-center justify-end gap-1">
-                <Wind className="h-3 w-3" />
+            <div className="mt-4 pt-3 border-t border-neutral-900/10 dark:border-white/[0.08] flex items-center justify-between text-[0.8125rem] text-neutral-600 dark:text-neutral-300">
+              <div className="flex items-center gap-1.5">
+                <Wind className="h-3.5 w-3.5 text-neutral-400" />
                 <span className="tabular-nums">{weather.windSpeed} km/h</span>
               </div>
-              <div className="flex items-center justify-end gap-1">
-                <Droplets className="h-3 w-3" />
-                <span className="tabular-nums">{weather.humidity}% humidity</span>
+              <div className="flex items-center gap-1.5">
+                <Droplets className="h-3.5 w-3.5 text-neutral-400" />
+                <span className="tabular-nums">{weather.humidity}%</span>
               </div>
             </div>
-          </div>
+          </OpticalAperture>
 
-          <div className="mt-4 grid grid-cols-4 gap-1 border-t border-neutral-900/10 pt-3 dark:border-white/10 text-center">
+          <div className="mt-5 grid grid-cols-4 gap-2 pt-1 text-center">
             {weather.daily.slice(1, 5).map((d, i) => (
-              <div key={i} className="text-[11px]">
-                <div className="text-neutral-400 font-mono text-[10px]">
+              <div key={i} className="space-y-1">
+                <div className="text-neutral-400 font-mono text-xs">
                   {d.date.length > 5 ? d.date.slice(5) : d.date}
                 </div>
-                <div className="font-semibold text-neutral-800 dark:text-neutral-200 tabular-nums my-0.5">
+                <div className="text-sm font-semibold text-neutral-800 dark:text-neutral-100 tabular-nums">
                   {convertTemp(d.tempMax)}°
                 </div>
-                <div className="text-[10px] text-neutral-400 tabular-nums">
+                <div className="text-xs text-neutral-400 tabular-nums">
                   {convertTemp(d.tempMin)}°
                 </div>
               </div>
@@ -274,6 +279,6 @@ export function WeatherWidget({ region = 'auto' }: WeatherWidgetProps) {
           </div>
         </div>
       ) : null}
-    </div>
+    </OpticalGlassPane>
   );
 }

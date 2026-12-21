@@ -25,7 +25,7 @@ export const SEARX_MCP_TOOLS: McpToolDefinition[] = [
     name: 'web_search',
     title: 'Web & Code Metasearch',
     description:
-      'Run privacy-focused metasearch across DuckDuckGo, Bing, Wikipedia/Wikidata, Marginalia, Exa MCP, Exa Code, Context7, GitMCP, DeepWiki, MDN, npm, Crates.io, PyPI, Parallel MCP, Tavily, Firecrawl, FreeSerp, Keenable, TinyFish, GitHub, Stack Overflow, and Hacker News. Supports !bangs (!gh, !docs, !deepwiki, !pkg, !so, !arxiv, !paper, !dataset, !news, !wiki) and operators (site:, filetype:, intitle:, "exact", -exclude).',
+      'Run privacy-focused metasearch across DuckDuckGo, Marginalia, Wikipedia/Wikidata, grep.app, Context7, GitMCP, DeepWiki, MDN, npm, Crates.io, PyPI, GitHub, Stack Overflow, Hacker News, and keyless-first AI pools (Keenable, Tavily, Parallel MCP, Exa MCP, TinyFish, You.com, Firecrawl, keyed Jina). Supports !bangs (!gh, !docs, !deepwiki, !pkg, !so, !arxiv, !paper, !dataset, !news, !wiki) and operators (site:, filetype:, intitle:, "exact", -exclude).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -43,7 +43,21 @@ export const SEARX_MCP_TOOLS: McpToolDefinition[] = [
         engines: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Optional list of engine IDs to query (e.g. ["exa", "tavily", "duckduckgo"]).',
+          description: 'Optional list of engine IDs to query (e.g. ["keenable", "duckduckgo", "marginalia"]).',
+        },
+        fusion: {
+          type: 'string',
+          enum: ['rrf', 'consensus', 'weighted', 'recency'],
+          description: 'Optional result fusion method override (rrf, consensus, weighted, or recency).',
+        },
+        strategy: {
+          type: 'string',
+          enum: ['keyless-first', 'keyed-first', 'keyless-only', 'keyed-only'],
+          description: 'Optional provider tier resolution strategy override.',
+        },
+        noAi: {
+          type: 'boolean',
+          description: 'When true, disables AI search pools for this invocation (zero-AI deterministic mode).',
         },
         page: { type: 'integer', minimum: 1, maximum: 5, description: 'Page number (default: 1).' },
         region: {
@@ -60,7 +74,7 @@ export const SEARX_MCP_TOOLS: McpToolDefinition[] = [
     name: 'news_search',
     title: 'Direct Open-Access News Search',
     description:
-      'Fetch breaking news or search direct publisher headlines from BBC, NPR, The Guardian, Ars Technica, RTP, Observador, ECO, Notícias ao Minuto, Público, Firecrawl News, Tavily News, TinyFish News, DuckDuckGo News, Bing News, and Hacker News with open-access / free-wire filtering.',
+      'Fetch breaking news or search direct publisher headlines from regional and global RSS wire packs (BBC, NPR, The Guardian, Ars Technica, RTP, Observador, ECO, Notícias ao Minuto, Público, DW, Al Jazeera), localized Google News RSS, Substack, DuckDuckGo News, Bing News RSS, and query-gated TinyFish news search with open-access filtering.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -80,6 +94,25 @@ export const SEARX_MCP_TOOLS: McpToolDefinition[] = [
           enum: ['auto', 'global', 'pt-PT', 'pt-BR', 'en-US', 'en-GB', 'es-ES', 'fr-FR', 'de-DE'],
           description: 'Optional regional news targeting (e.g. "pt-PT" for Portugal news wires, default: auto).',
         },
+        engines: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional subset of news engines or wire IDs.',
+        },
+        fusion: {
+          type: 'string',
+          enum: ['rrf', 'consensus', 'weighted', 'recency'],
+          description: 'Optional result fusion method override.',
+        },
+        strategy: {
+          type: 'string',
+          enum: ['keyless-first', 'keyed-first', 'keyless-only', 'keyed-only'],
+          description: 'Optional AI pool strategy override for explicit news queries.',
+        },
+        noAi: {
+          type: 'boolean',
+          description: 'When true, disables AI news slots for this invocation.',
+        },
       },
     },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
@@ -88,12 +121,31 @@ export const SEARX_MCP_TOOLS: McpToolDefinition[] = [
     name: 'academic_search',
     title: 'Academic & Paper Metasearch',
     description:
-      'Search scholarly preprints, datasets, and peer-reviewed publications across OpenAlex, Semantic Scholar, OpenAIRE Graph, Europe PMC, PubMed, INSPIRE-HEP, HAL Open Archive, CrossRef, DataCite, and arXiv, with Wikipedia/OpenAlex concept overviews kept strictly separate from paper ranking.',
+      'Search scholarly preprints, datasets, and peer-reviewed publications across OpenAlex, Europe PMC, CrossRef, arXiv, signal-gated Semantic Scholar / INSPIRE-HEP / HAL, explicit PubMed / OpenAIRE / DataCite / CORE v3, and Exa/Keenable/Parallel academic AI fallback, with Wikipedia/OpenAlex concept overviews kept separate from paper ranking.',
     inputSchema: {
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Academic paper, author, or scientific topic query.' },
         page: { type: 'integer', minimum: 1, maximum: 5, description: 'Page number (default: 1).' },
+        engines: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional explicit academic engine IDs (bypasses signal gating when set).',
+        },
+        fusion: {
+          type: 'string',
+          enum: ['rrf', 'consensus', 'weighted', 'recency'],
+          description: 'Optional result fusion method override.',
+        },
+        strategy: {
+          type: 'string',
+          enum: ['keyless-first', 'keyed-first', 'keyless-only', 'keyed-only'],
+          description: 'Optional provider tier resolution strategy override.',
+        },
+        noAi: {
+          type: 'boolean',
+          description: 'When true, disables academic AI fallback slots for this invocation.',
+        },
       },
       required: ['query'],
     },
@@ -103,7 +155,7 @@ export const SEARX_MCP_TOOLS: McpToolDefinition[] = [
     name: 'read_webpage',
     title: 'Reader Mode Webpage Extractor',
     description:
-      'Extract clean article text, structured headings, code blocks, and metadata from any open-access URL using Wikipedia/arXiv/DeepWiki/GitHub APIs, Readability HTML parsing, and Jina/Firecrawl/Keenable markdown fallbacks. Respects subscription gates transparently.',
+      'Extract clean article text, structured headings, code blocks, and metadata from any open-access URL using Wikipedia/arXiv/DeepWiki/GitHub APIs, Readability HTML parsing, Google News Fbv4je resolution, and failure-aware Jina/Keenable/Firecrawl/Tavily/Parallel/Exa/You.com markdown fallbacks. Respects subscription gates transparently.',
     inputSchema: {
       type: 'object',
       properties: {

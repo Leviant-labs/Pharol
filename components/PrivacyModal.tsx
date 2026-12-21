@@ -1,26 +1,38 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ShieldCheck,
-  Trash2,
-  X,
   Check,
-  Lock,
-  Terminal,
   Copy,
   Globe,
-  Play,
   KeyRound,
-  Eye,
-  EyeOff,
+  Lock,
+  Play,
+  RotateCcw,
+  Rss,
+  Settings,
+  Sliders,
+  SlidersHorizontal,
+  Terminal,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { clearAllLocalData, clearAllLocalHistory } from '@/lib/local-storage';
-import { ColorTheme, UserProviderConfig, ProviderKeyStatus } from '@/lib/search-types';
-import { sanitizeTrustedBaseUrl } from '@/lib/search-engine';
 import { SEARX_MCP_TOOLS } from '@/lib/mcp-tools';
+import { getCapabilitiesEnvMap, getUserConfigFields } from '@/lib/providers/manifest';
+import { DEFAULT_SEARCH_PROFILE } from '@/lib/search/profile-schema';
+import type {
+  ColorTheme,
+  ProviderKeyStatus,
+  SearchProfile,
+} from '@/lib/search-types';
+import { OpticalAperture, OpticalGlassPane } from './OpticalGlassPane';
+import { EnginesFallbackTab } from './settings/EnginesFallbackTab';
+import { KeysQuotasTab, type LiveCooldownSummary } from './settings/KeysQuotasTab';
+import { RankingFusionTab } from './settings/RankingFusionTab';
+import { RegionFeedsTab } from './settings/RegionFeedsTab';
 
-type ModalTab = 'privacy' | 'keys' | 'mcp';
+export type ModalTab = 'privacy' | 'keys' | 'engines' | 'fusion' | 'feeds' | 'mcp';
 
 interface PrivacyModalProps {
   isOpen: boolean;
@@ -32,168 +44,24 @@ interface PrivacyModalProps {
   colorTheme: ColorTheme;
   onChangeColorTheme: (theme: ColorTheme) => void;
   providerKeyStatus: ProviderKeyStatus;
-  onProviderKeysUpdated: (next: ProviderKeyStatus) => void;
+  providerCookieBytes?: { usedBytes: number; maxBytes: number };
+  onProviderKeysUpdated: (
+    next: ProviderKeyStatus,
+    meta?: { usedBytes: number; maxBytes: number }
+  ) => void;
+  searchProfile?: SearchProfile;
+  onProfileUpdated?: (profile: SearchProfile) => void;
 }
 
 interface CapabilitiesPayload {
   envKeysActive: Record<string, boolean>;
+  keylessStatus?: LiveCooldownSummary[];
   mcpEndpoint: string;
   openSearchUrl: string;
   searchTemplate: string;
 }
 
-function ProviderKeysForm({ configured, onSave }: {
-  configured: ProviderKeyStatus;
-  onSave: (next: ProviderKeyStatus) => void;
-}) {
-  const [draft, setDraft] = useState<UserProviderConfig>({});
-  const [showSecrets, setShowSecrets] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
-  const [savedMsg, setSavedMsg] = useState('');
-  const keyFields: Array<{
-    field: keyof Omit<UserProviderConfig, 'openDeepWikiUrl'>;
-    label: string;
-    hint: string;
-    placeholder: string;
-  }> = [
-    {
-      field: 'context7ApiKey',
-      label: 'Context7 API Key',
-      hint: 'Keyless baseline active · optional key raises rate limits',
-      placeholder: 'ctx7sk_...',
-    },
-    {
-      field: 'semanticScholarApiKey',
-      label: 'Semantic Scholar Key',
-      hint: 'Unlocks higher quota & avoids shared-IP 429 throttling',
-      placeholder: 'x-api-key...',
-    },
-    {
-      field: 'coreApiKey',
-      label: 'CORE v3 Academic Key',
-      hint: 'Enables CORE open-access repository full-text search',
-      placeholder: 'CORE API key...',
-    },
-    {
-      field: 'openAlexApiKey',
-      label: 'OpenAlex API Key',
-      hint: 'Free key raises the daily allowance 10× · openalex.org/settings/api',
-      placeholder: 'OpenAlex key...',
-    },
-    {
-      field: 'githubToken',
-      label: 'GitHub Personal Token',
-      hint: 'Raises GitHub repo search limits above unauthenticated quota',
-      placeholder: 'ghp_... or github_pat_...',
-    },
-    {
-      field: 'exaApiKey',
-      label: 'Exa API Key',
-      hint: 'Optional override for Exa Web & Exa Code Context MCP',
-      placeholder: 'exa_...',
-    },
-    {
-      field: 'firecrawlApiKey',
-      label: 'Firecrawl API Key',
-      hint: 'Optional override for Firecrawl developer & web search',
-      placeholder: 'fc-...',
-    },
-    {
-      field: 'tavilyApiKey',
-      label: 'Tavily API Key',
-      hint: 'Search stays keyless without it · your key raises rate limits',
-      placeholder: 'tvly-...',
-    },
-    {
-      field: 'parallelApiKey',
-      label: 'Parallel API Key',
-      hint: 'Public MCP works keyless · your key raises rate limits',
-      placeholder: 'Parallel API key...',
-    },
-    {
-      field: 'keenableApiKey',
-      label: 'Keenable API Key',
-      hint: 'Uses the public MCP endpoint until a key is added',
-      placeholder: 'Keenable API key...',
-    },
-    {
-      field: 'tinyfishApiKey',
-      label: 'TinyFish API Key',
-      hint: 'Search stays keyless without it · your key raises rate limits',
-      placeholder: 'TinyFish API key...',
-    },
-  ];
-
-
-  const save = async (patch: Record<string, string | null>, clear = false) => {
-    setBusy(true); setErrorMsg(''); setSavedMsg('');
-    try {
-      const response = await fetch('/api/providers', {
-        method: clear ? 'DELETE' : 'PATCH', headers: { 'Content-Type': 'application/json' },
-        ...(clear ? {} : { body: JSON.stringify(patch) }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Unable to save keys');
-      setDraft({}); onSave(data.configured);
-      setSavedMsg(clear ? 'Saved keys removed.' : Object.values(patch).includes(null)
-        ? 'Saved setting removed.' : 'Saved securely for eight hours. Blank fields keep existing keys.');
-    } catch (error) { setErrorMsg(error instanceof Error ? error.message : 'Unable to save keys'); }
-    finally { setBusy(false); }
-  };
-  const handleSubmit = (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!window.isSecureContext) { setErrorMsg('Use HTTPS to enter API keys. Localhost is supported for development.'); return; }
-    const patch = Object.fromEntries(Object.entries(draft).filter(([, value]) => value?.trim()));
-    if (patch.openDeepWikiUrl && !sanitizeTrustedBaseUrl(patch.openDeepWikiUrl)) {
-      setErrorMsg('Use a trusted HTTPS endpoint or local HTTP endpoint.'); return;
-    }
-    void save(patch);
-  };
-  return (
-    <form onSubmit={handleSubmit} className="space-y-4">
-      <div className="rounded-2xl pharol-glass-inset p-3.5 space-y-2">
-        <div className="flex items-center justify-between gap-2 font-medium text-neutral-900 dark:text-neutral-100">
-          <span className="flex items-center gap-2"><KeyRound className="h-4 w-4" />Your API keys</span>
-          <button type="button" onClick={() => setShowSecrets(!showSecrets)} aria-label={showSecrets ? 'Hide entered keys' : 'Show entered keys'} className="rounded-full pharol-glass-chip px-3 py-1">
-            {showSecrets ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-          </button>
-        </div>
-        <p className="text-[11px] leading-relaxed">Your keys are encrypted and saved in a protected cookie for eight hours. Saved values cannot be displayed. Pharol uses them to contact the providers you select. Use HTTPS on hosted installations.</p>
-        <p className="text-[11px]">Older keys stored in browser localStorage have been removed. Re-enter them here to save securely.</p>
-      </div>
-      <fieldset disabled={busy} className="space-y-3 disabled:opacity-60">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {keyFields.map((item) => (
-            <div key={item.field} className="rounded-2xl pharol-glass-inset p-3 space-y-2">
-              <label htmlFor={`key-${item.field}`} className="block font-medium text-neutral-900 dark:text-neutral-100">{item.label}</label>
-              <input id={`key-${item.field}`} type={showSecrets ? 'text' : 'password'} autoComplete="off" spellCheck={false} autoCapitalize="none" maxLength={512}
-                value={draft[item.field] || ''} onChange={(event) => setDraft((previous) => ({ ...previous, [item.field]: event.target.value }))}
-                placeholder={configured[item.field] ? 'Saved · enter a replacement' : item.placeholder}
-                className="w-full rounded-full pharol-glass-inset px-3 py-2 text-xs font-mono text-neutral-900 dark:text-neutral-100" />
-              <p className="text-[10px] text-neutral-500 dark:text-neutral-400">{item.hint}</p>
-              {item.field === 'openAlexApiKey' && <a href="https://openalex.org/settings/api" target="_blank" rel="noreferrer" className="inline-block text-[11px] underline">Get a free OpenAlex key</a>}
-              {configured[item.field] && <button type="button" onClick={() => void save({ [item.field]: null })} className="text-[11px] underline">Remove saved key</button>}
-            </div>
-          ))}
-        </div>
-        <div className="rounded-2xl pharol-glass-inset p-3 space-y-2">
-          <label htmlFor="opendeepwiki-url-input" className="block font-medium">Trusted OpenDeepWiki endpoint</label>
-          <input id="opendeepwiki-url-input" type="url" maxLength={512} value={draft.openDeepWikiUrl || ''} onChange={(event) => setDraft((previous) => ({ ...previous, openDeepWikiUrl: event.target.value }))}
-            placeholder={configured.openDeepWikiUrl ? 'Saved · enter a replacement' : 'https://your-trusted-instance.example'} className="w-full rounded-full pharol-glass-inset px-3 py-2 text-xs" />
-          <p className="text-[10px]">Configure only an instance you operate or trust.</p>
-          {configured.openDeepWikiUrl && <button type="button" onClick={() => void save({ openDeepWikiUrl: null })} className="text-[11px] underline">Remove endpoint</button>}
-        </div>
-        <div className="flex gap-2">
-          <button type="submit" className="flex-1 rounded-full pharol-liquid-btn py-2 text-xs font-medium">{busy ? 'Saving…' : 'Save securely'}</button>
-          <button type="button" onClick={() => void save({}, true)} className="rounded-full pharol-glass-chip px-4 py-2 text-xs">Remove all keys</button>
-        </div>
-      </fieldset>
-      {errorMsg && <p role="alert" className="rounded-xl border border-amber-500/40 p-3 text-amber-700 dark:text-amber-300">{errorMsg}</p>}
-      {savedMsg && <p role="status" className="rounded-xl pharol-glass-inset p-3">{savedMsg}</p>}
-    </form>
-  );
-}
+const PROFILE_TABS = new Set<ModalTab>(['engines', 'fusion', 'feeds']);
 
 export function PrivacyModal({
   isOpen,
@@ -205,8 +73,12 @@ export function PrivacyModal({
   colorTheme,
   onChangeColorTheme,
   providerKeyStatus,
+  providerCookieBytes = { usedBytes: 0, maxBytes: 2500 },
   onProviderKeysUpdated,
+  searchProfile,
+  onProfileUpdated,
 }: PrivacyModalProps) {
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [tabOverride, setTabOverride] = useState<{
     forInitial: ModalTab;
     tab: ModalTab;
@@ -214,40 +86,149 @@ export function PrivacyModal({
   const [clearedMsg, setClearedMsg] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [capabilities, setCapabilities] = useState<CapabilitiesPayload | null>(null);
+  const [liveCooldowns, setLiveCooldowns] = useState<LiveCooldownSummary[]>([]);
+  const [draftProfile, setDraftProfile] = useState<SearchProfile>(
+    searchProfile ?? DEFAULT_SEARCH_PROFILE
+  );
+  const [profileDirty, setProfileDirty] = useState(false);
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [profileMsg, setProfileMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(
+    null
+  );
   const [mcpTestState, setMcpTestState] = useState<'idle' | 'testing' | 'ok' | 'error'>('idle');
   const [mcpTestMsg, setMcpTestMsg] = useState<string>('');
 
-  const activeTab =
+  const activeTab: ModalTab =
     tabOverride && tabOverride.forInitial === initialTab ? tabOverride.tab : initialTab;
 
   const setActiveTab = (tab: ModalTab) => {
     setTabOverride({ forInitial: initialTab, tab });
   };
 
+  // Keep local draft synced when modal closes or external profile updates while clean
+  useEffect(() => {
+    if (!profileDirty && searchProfile) {
+      setDraftProfile(searchProfile);
+    }
+  }, [searchProfile, profileDirty]);
+
+  // Native <dialog> modal lifecycle (top layer, inert backdrop, Esc & returnValue hygiene)
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    if (isOpen && !dialog.open) {
+      dialog.returnValue = '';
+      dialog.showModal();
+    } else if (!isOpen && dialog.open) {
+      dialog.close();
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    const handleNativeClose = () => {
+      dialog.returnValue = '';
+      setTabOverride(null);
+      setProfileMsg(null);
+      if (isOpen) onClose();
+    };
+
+    dialog.addEventListener('close', handleNativeClose);
+
+    // Fallback light dismiss on outside click where `closedBy` is unsupported
+    let removeOutsideDismiss = () => {};
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      let pressedOutside = false;
+      const isOutside = (e: PointerEvent) => {
+        const r = dialog.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      const onPointerDown = (e: PointerEvent) => {
+        pressedOutside = isOutside(e);
+      };
+      const onPointerUp = (e: PointerEvent) => {
+        if (pressedOutside && isOutside(e) && dialog.open) {
+          dialog.close();
+        }
+        pressedOutside = false;
+      };
+      dialog.addEventListener('pointerdown', onPointerDown);
+      dialog.addEventListener('pointerup', onPointerUp);
+      removeOutsideDismiss = () => {
+        dialog.removeEventListener('pointerdown', onPointerDown);
+        dialog.removeEventListener('pointerup', onPointerUp);
+      };
+    }
+
+    return () => {
+      dialog.removeEventListener('close', handleNativeClose);
+      removeOutsideDismiss();
+    };
+  }, [isOpen, onClose]);
+
+  // Fetch config, cookie status, and capabilities when modal opens
   useEffect(() => {
     if (!isOpen) return;
     let active = true;
-    fetch('/api/providers', { cache: 'no-store' }).then((res) => res.json()).then((data) => {
-      if (active && data.configured) onProviderKeysUpdated(data.configured);
-    }).catch(() => {});
-    fetch('/api/capabilities')
+
+    fetch('/api/providers', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.configured) return;
+        const meta =
+          typeof data.usedBytes === 'number' && typeof data.maxBytes === 'number'
+            ? { usedBytes: data.usedBytes, maxBytes: data.maxBytes }
+            : undefined;
+        onProviderKeysUpdated(data.configured, meta);
+      })
+      .catch(() => {});
+
+    fetch('/api/config', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        if (data.profile) {
+          setDraftProfile(data.profile);
+          setProfileDirty(false);
+        }
+        if (Array.isArray(data.liveCooldowns)) {
+          setLiveCooldowns(data.liveCooldowns);
+        }
+      })
+      .catch(() => {});
+
+    fetch('/api/capabilities', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (active && data) setCapabilities(data);
       })
-      .catch(() => {
-        // ignore
-      });
+      .catch(() => {});
+
     return () => {
       active = false;
     };
   }, [isOpen, onProviderKeysUpdated]);
 
-  if (!isOpen) return null;
+  const envProviders = useMemo(() => {
+    const capMap = getCapabilitiesEnvMap();
+    const userFields = getUserConfigFields();
+    const labelByCapId = new Map<string, string>(
+      userFields.map((f) => [f.id, f.label])
+    );
+    return Object.entries(capMap).map(([id, varName]) => ({
+      id,
+      label: labelByCapId.get(id) ?? id,
+      varName,
+    }));
+  }, []);
 
   const handleClose = () => {
     setTabOverride(null);
-    onClose();
+    dialogRef.current?.close();
+    if (isOpen) onClose();
   };
 
   const origin =
@@ -268,12 +249,70 @@ export function PrivacyModal({
 
   const handlePurgeAll = async () => {
     const response = await fetch('/api/providers', { method: 'DELETE' });
-    if (!response.ok) { setClearedMsg('Unable to remove saved keys; try again.'); return; }
-    onProviderKeysUpdated({});
+    if (!response.ok) {
+      setClearedMsg('Unable to remove saved keys; try again.');
+      return;
+    }
+    const data = await response.json().catch(() => null);
+    onProviderKeysUpdated(
+      {},
+      typeof data?.usedBytes === 'number' && typeof data?.maxBytes === 'number'
+        ? { usedBytes: data.usedBytes, maxBytes: data.maxBytes }
+        : { usedBytes: 2, maxBytes: 2500 }
+    );
     clearAllLocalData();
     onDataCleared();
     setClearedMsg('All browser data purged completely.');
     setTimeout(() => setClearedMsg(null), 2500);
+  };
+
+  const handleSaveProfile = async () => {
+    setProfileBusy(true);
+    setProfileMsg(null);
+    try {
+      const res = await fetch('/api/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profile: draftProfile }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        const detail = Array.isArray(data?.details) ? data.details.join(' · ') : '';
+        throw new Error(detail || data?.error || 'Unable to save search profile');
+      }
+      setDraftProfile(data.profile);
+      setProfileDirty(false);
+      onProfileUpdated?.(data.profile);
+      setProfileMsg({ kind: 'ok', text: 'Saved to ~/.pharol/config.json' });
+    } catch (err) {
+      setProfileMsg({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Unable to save profile',
+      });
+    } finally {
+      setProfileBusy(false);
+    }
+  };
+
+  const handleResetProfile = async () => {
+    setProfileBusy(true);
+    setProfileMsg(null);
+    try {
+      const res = await fetch('/api/config', { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Unable to reset profile');
+      setDraftProfile(data.profile);
+      setProfileDirty(false);
+      onProfileUpdated?.(data.profile);
+      setProfileMsg({ kind: 'ok', text: 'Reset to default balanced profile' });
+    } catch (err) {
+      setProfileMsg({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Unable to reset profile',
+      });
+    } finally {
+      setProfileBusy(false);
+    }
   };
 
   const handleTestMcp = async () => {
@@ -320,111 +359,128 @@ export function PrivacyModal({
     2
   );
 
-  const envProviders = [
-    { id: 'context7', label: 'Context7', varName: 'CONTEXT7_API_KEY' },
-    { id: 'semanticscholar', label: 'Semantic Scholar', varName: 'SEMANTIC_SCHOLAR_API_KEY' },
-    { id: 'core', label: 'CORE v3', varName: 'CORE_API_KEY' },
-    { id: 'openalex', label: 'OpenAlex', varName: 'OPENALEX_API_KEY' },
-    { id: 'github', label: 'GitHub', varName: 'GITHUB_TOKEN' },
-    { id: 'exa', label: 'Exa', varName: 'EXA_API_KEY' },
-    { id: 'parallel', label: 'Parallel', varName: 'PARALLEL_API_KEY' },
-    { id: 'tavily', label: 'Tavily', varName: 'TAVILY_API_KEY' },
-    { id: 'firecrawl', label: 'Firecrawl', varName: 'FIRECRAWL_API_KEY' },
-    { id: 'keenable', label: 'Keenable', varName: 'KEENABLE_API_KEY' },
-    { id: 'tinyfish', label: 'TinyFish', varName: 'TINYFISH_API_KEY' },
+  const configuredKeysCount = Object.values(providerKeyStatus).filter((v) => v === true).length;
+
+  const tabs: Array<{ id: ModalTab; label: string }> = [
+    { id: 'privacy', label: 'Privacy' },
+    { id: 'keys', label: configuredKeysCount > 0 ? `Keys & Quotas (${configuredKeysCount})` : 'Keys & Quotas' },
+    { id: 'engines', label: 'Engines & Fallback' },
+    { id: 'fusion', label: 'Ranking & Fusion' },
+    { id: 'feeds', label: 'Region & Feeds' },
+    { id: 'mcp', label: 'MCP' },
   ];
 
-  const configuredKeysCount = Object.values(providerKeyStatus).filter(
-    (v) => v === true
-  ).length;
+  const tabHeading: Record<ModalTab, string> = {
+    privacy: 'Settings & Privacy',
+    keys: 'BYO Keys & Live Quotas',
+    engines: 'Engines & Keyless-First Pools',
+    fusion: 'Ranking & Fusion',
+    feeds: 'Region Wires & Custom Feeds',
+    mcp: 'MCP Server & Browser Search',
+  };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      ref={dialogRef}
       aria-labelledby="privacy-dialog-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 dark:bg-black/75 backdrop-blur-xl p-4"
+      className="w-full max-w-3xl open:flex items-center justify-center p-2 sm:p-4"
+      {...({ closedby: 'any' } as Record<string, unknown>)}
     >
-      <div className="relative w-full max-w-xl max-h-[90vh] flex flex-col rounded-3xl pharol-reader-glass pharol-liquid-iridescent text-left overflow-hidden">
-        <div className="flex items-center justify-between px-6 pt-5 pb-3 border-b border-neutral-900/10 dark:border-white/15">
-          <div className="flex items-center gap-2">
+      <OpticalGlassPane
+        variant="reader"
+        iridescent
+        className="w-full max-w-3xl max-h-[90vh] text-left overflow-hidden"
+        contentClassName="flex flex-col min-h-0 max-h-[90vh]"
+      >
+        {/* Dialog Header */}
+        <div className="flex items-center justify-between px-6 pt-5 pb-3 border-b border-neutral-900/10 dark:border-white/[0.08] shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
             {activeTab === 'privacy' ? (
-              <ShieldCheck className="h-4 w-4 text-neutral-700 dark:text-neutral-300" />
+              <Settings className="h-4 w-4 text-neutral-700 dark:text-neutral-300 shrink-0" />
             ) : activeTab === 'keys' ? (
-              <KeyRound className="h-4 w-4 text-neutral-700 dark:text-neutral-300" />
+              <KeyRound className="h-4 w-4 text-neutral-700 dark:text-neutral-300 shrink-0" />
+            ) : activeTab === 'engines' ? (
+              <SlidersHorizontal className="h-4 w-4 text-neutral-700 dark:text-neutral-300 shrink-0" />
+            ) : activeTab === 'fusion' ? (
+              <Sliders className="h-4 w-4 text-neutral-700 dark:text-neutral-300 shrink-0" />
+            ) : activeTab === 'feeds' ? (
+              <Rss className="h-4 w-4 text-neutral-700 dark:text-neutral-300 shrink-0" />
             ) : (
-              <Terminal className="h-4 w-4 text-neutral-700 dark:text-neutral-300" />
+              <Terminal className="h-4 w-4 text-neutral-700 dark:text-neutral-300 shrink-0" />
             )}
-            <h2 id="privacy-dialog-title" className="text-sm font-semibold text-neutral-950 dark:text-white">
-              {activeTab === 'privacy'
-                ? 'Local Privacy & Preferences'
-                : activeTab === 'keys'
-                ? 'BYO Keys & Custom Hosts'
-                : 'MCP Server & Desktop Search'}
-            </h2>
+            <h1
+              id="privacy-dialog-title"
+              className="text-sm font-semibold text-neutral-950 dark:text-white truncate"
+            >
+              {tabHeading[activeTab]}
+            </h1>
           </div>
+
           <button
+            type="button"
             onClick={handleClose}
-            className="rounded-full pharol-glass-chip p-1.5 text-neutral-600 hover:text-neutral-950 dark:text-neutral-200 dark:hover:text-white"
-            aria-label="Close modal"
+            className="squircle-xs pharol-glass-chip p-1.5 text-neutral-600 hover:text-neutral-950 dark:text-neutral-200 dark:hover:text-white shrink-0"
+            aria-label="Close settings modal"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Mode Switch Tabs */}
-        <div className="px-6 pt-3 pb-1 flex items-center gap-4 border-b border-neutral-900/10 dark:border-white/15 text-xs overflow-x-auto scrollbar-none">
-          <button
-            type="button"
-            onClick={() => setActiveTab('privacy')}
-            className={`pb-2 px-1 font-medium border-b-2 transition-colors whitespace-nowrap ${
-              activeTab === 'privacy'
-                ? 'border-neutral-950 text-neutral-950 dark:border-white dark:text-white'
-                : 'border-transparent text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200'
-            }`}
-          >
-            Privacy &amp; Local
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('keys')}
-            className={`pb-2 px-1 font-medium border-b-2 transition-colors whitespace-nowrap ${
-              activeTab === 'keys'
-                ? 'border-neutral-950 text-neutral-950 dark:border-white dark:text-white'
-                : 'border-transparent text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200'
-            }`}
-          >
-            Keys &amp; Hosts {configuredKeysCount > 0 ? `(${configuredKeysCount})` : ''}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('mcp')}
-            className={`pb-2 px-1 font-medium border-b-2 transition-colors whitespace-nowrap ${
-              activeTab === 'mcp'
-                ? 'border-neutral-950 text-neutral-950 dark:border-white dark:text-white'
-                : 'border-transparent text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200'
-            }`}
-          >
-            MCP &amp; Browser Search
-          </button>
+        {/* Horizontal Tablist */}
+        <div
+          role="tablist"
+          aria-label="Settings sections"
+          className="px-6 pt-2.5 pb-1.5 flex items-center gap-1.5 border-b border-neutral-900/10 dark:border-white/[0.08] text-xs overflow-x-auto scrollbar-none shrink-0"
+        >
+          {tabs.map((t) => {
+            const selected = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                role="tab"
+                id={`tab-${t.id}`}
+                aria-selected={selected}
+                aria-controls={`panel-${t.id}`}
+                type="button"
+                onClick={() => setActiveTab(t.id)}
+                className={`squircle-xs px-3 py-1.5 font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  selected
+                    ? 'pharol-liquid-btn'
+                    : 'text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-neutral-100'
+                }`}
+              >
+                {t.label}
+              </button>
+            );
+          })}
         </div>
 
-        <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4 text-xs text-neutral-600 dark:text-neutral-300">
+        {/* Scrollable Tab Content */}
+        <div
+          role="tabpanel"
+          id={`panel-${activeTab}`}
+          aria-labelledby={`tab-${activeTab}`}
+          className="min-h-0 flex-1 overflow-y-auto optical-scroll px-6 py-4 space-y-4 text-xs text-neutral-600 dark:text-neutral-300"
+        >
           {activeTab === 'privacy' ? (
             <>
-              <div className="rounded-2xl pharol-glass-inset p-3.5 space-y-1.5">
+              <OpticalAperture density="display" className="p-4 space-y-1.5">
                 <div className="flex items-center gap-2 font-medium text-neutral-900 dark:text-neutral-100">
                   <Lock className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-300" />
                   <span>Stateless Zero-Telemetry Search</span>
                 </div>
                 <p className="leading-relaxed text-neutral-600 dark:text-neutral-300">
-                  History and bookmarks stay in your browser. Optional provider keys use an encrypted, HttpOnly cookie and expire after eight hours. History and bookmarks use{' '}
-                  <code className="font-mono text-[11px] bg-neutral-900/10 dark:bg-white/10 px-1.5 py-0.5 rounded">
+                  Search defaults live locally in{' '}
+                  <code className="font-mono text-[0.6875rem] bg-neutral-900/10 dark:bg-white/10 px-1.5 py-0.5 squircle-xs">
+                    ~/.pharol/config.json
+                  </code>
+                  . Optional API keys live in an encrypted HttpOnly cookie for eight hours, while history &amp; bookmarks stay strictly in{' '}
+                  <code className="font-mono text-[0.6875rem] bg-neutral-900/10 dark:bg-white/10 px-1.5 py-0.5 squircle-xs">
                     localStorage
                   </code>
                   .
                 </p>
-              </div>
+              </OpticalAperture>
 
               <div className="space-y-2">
                 <div className="font-semibold text-neutral-900 dark:text-neutral-100">
@@ -436,7 +492,7 @@ export function PrivacyModal({
                       key={t.id}
                       type="button"
                       onClick={() => onChangeColorTheme(t.id)}
-                      className={`rounded-full px-2.5 py-2 text-xs font-medium whitespace-nowrap ${
+                      className={`squircle-sm px-2.5 py-2 text-xs font-medium whitespace-nowrap ${
                         colorTheme === t.id
                           ? 'pharol-liquid-btn'
                           : 'pharol-glass-chip text-neutral-700 dark:text-neutral-200'
@@ -453,23 +509,30 @@ export function PrivacyModal({
                   Browser Storage Records
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-center">
-                  <div className="rounded-2xl pharol-glass-inset p-3">
+                  <div className="squircle-md pharol-glass-inset p-3">
                     <div className="text-lg font-bold text-neutral-950 dark:text-white tabular-nums font-mono">
                       {historyCount}
                     </div>
-                    <div className="text-[11px] text-neutral-500 dark:text-neutral-400">History Items</div>
+                    <div className="text-[0.6875rem] text-neutral-500 dark:text-neutral-400">
+                      History Items
+                    </div>
                   </div>
-                  <div className="rounded-2xl pharol-glass-inset p-3">
+                  <div className="squircle-md pharol-glass-inset p-3">
                     <div className="text-lg font-bold text-neutral-950 dark:text-white tabular-nums font-mono">
                       {bookmarksCount}
                     </div>
-                    <div className="text-[11px] text-neutral-500 dark:text-neutral-400">Saved Bookmarks</div>
+                    <div className="text-[0.6875rem] text-neutral-500 dark:text-neutral-400">
+                      Saved Bookmarks
+                    </div>
                   </div>
                 </div>
               </div>
 
               {clearedMsg && (
-                <div className="flex items-center gap-1.5 rounded-2xl pharol-glass-inset p-2.5 text-xs font-medium text-neutral-900 dark:text-neutral-100">
+                <div
+                  role="status"
+                  className="flex items-center gap-1.5 squircle-md pharol-glass-inset p-2.5 text-xs font-medium text-neutral-900 dark:text-neutral-100"
+                >
                   <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                   <span>{clearedMsg}</span>
                 </div>
@@ -477,17 +540,19 @@ export function PrivacyModal({
 
               <div className="pt-1 space-y-2">
                 <button
+                  type="button"
                   onClick={handleClearHistory}
                   disabled={historyCount === 0}
-                  className="w-full flex items-center justify-center gap-1.5 rounded-full pharol-glass-chip py-2 text-xs font-medium text-neutral-700 disabled:opacity-40 dark:text-neutral-200"
+                  className="w-full flex items-center justify-center gap-1.5 squircle-sm pharol-glass-chip py-2 text-xs font-medium text-neutral-700 disabled:opacity-40 dark:text-neutral-200"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   <span>Clear Search History Only</span>
                 </button>
 
                 <button
+                  type="button"
                   onClick={handlePurgeAll}
-                  className="w-full flex items-center justify-center gap-1.5 rounded-full pharol-liquid-btn py-2 text-xs font-medium"
+                  className="w-full flex items-center justify-center gap-1.5 squircle-sm pharol-liquid-btn py-2 text-xs font-medium"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   <span>Purge All Local Data</span>
@@ -495,9 +560,39 @@ export function PrivacyModal({
               </div>
             </>
           ) : activeTab === 'keys' ? (
-            <ProviderKeysForm
+            <KeysQuotasTab
               configured={providerKeyStatus}
-              onSave={onProviderKeysUpdated}
+              cookieBytes={providerCookieBytes}
+              liveCooldowns={liveCooldowns}
+              envKeysActive={capabilities?.envKeysActive}
+              onKeysUpdated={onProviderKeysUpdated}
+            />
+          ) : activeTab === 'engines' ? (
+            <EnginesFallbackTab
+              profile={draftProfile}
+              onChangeProfile={(next) => {
+                setDraftProfile(next);
+                setProfileDirty(true);
+                setProfileMsg(null);
+              }}
+            />
+          ) : activeTab === 'fusion' ? (
+            <RankingFusionTab
+              profile={draftProfile}
+              onChangeProfile={(next) => {
+                setDraftProfile(next);
+                setProfileDirty(true);
+                setProfileMsg(null);
+              }}
+            />
+          ) : activeTab === 'feeds' ? (
+            <RegionFeedsTab
+              profile={draftProfile}
+              onChangeProfile={(next) => {
+                setDraftProfile(next);
+                setProfileDirty(true);
+                setProfileMsg(null);
+              }}
             />
           ) : (
             <>
@@ -507,8 +602,8 @@ export function PrivacyModal({
                   <Globe className="h-3.5 w-3.5 text-neutral-500" />
                   <span>Desktop Browser Search Engine URL</span>
                 </div>
-                <p className="text-[11px] leading-relaxed text-neutral-500 dark:text-neutral-400">
-                  Add this URL under Chrome / Brave / Firefox <strong>Search Engines → Site Search</strong>. OpenSearch autodiscovery is also active at{' '}
+                <p className="text-[0.75rem] leading-relaxed text-neutral-500 dark:text-neutral-400">
+                  Add this URL under Chrome / Brave / Firefox <strong>Search Engines → Site Search</strong>. OpenSearch autodiscovery is active at{' '}
                   <a
                     href="/opensearch.xml"
                     target="_blank"
@@ -521,19 +616,19 @@ export function PrivacyModal({
                 </p>
 
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 rounded-2xl pharol-glass-inset px-3 py-2">
+                  <div className="flex items-center justify-between gap-2 squircle-md pharol-glass-inset px-3 py-2">
                     <div className="min-w-0">
-                      <div className="text-[10px] uppercase tracking-wider text-neutral-400">
+                      <div className="text-[0.625rem] uppercase tracking-wider text-neutral-400">
                         Localhost URL
                       </div>
-                      <code className="block truncate font-mono text-[11px] text-neutral-900 dark:text-neutral-100">
+                      <code className="block truncate font-mono text-[0.75rem] text-neutral-900 dark:text-neutral-100">
                         {localhostSearchUrl}
                       </code>
                     </div>
                     <button
                       type="button"
                       onClick={() => copyText('localhost-url', localhostSearchUrl)}
-                      className="inline-flex items-center gap-1 rounded-full pharol-glass-chip px-2.5 py-1 text-[11px] font-medium text-neutral-700 dark:text-neutral-200 shrink-0"
+                      className="inline-flex items-center gap-1 squircle-xs pharol-glass-chip px-2.5 py-1 text-[0.75rem] font-medium text-neutral-700 dark:text-neutral-200 shrink-0"
                     >
                       {copiedKey === 'localhost-url' ? (
                         <Check className="h-3 w-3 text-emerald-500" />
@@ -545,19 +640,19 @@ export function PrivacyModal({
                   </div>
 
                   {origin !== 'http://localhost:3000' && (
-                    <div className="flex items-center justify-between gap-2 rounded-2xl pharol-glass-inset px-3 py-2">
+                    <div className="flex items-center justify-between gap-2 squircle-md pharol-glass-inset px-3 py-2">
                       <div className="min-w-0">
-                        <div className="text-[10px] uppercase tracking-wider text-neutral-400">
+                        <div className="text-[0.625rem] uppercase tracking-wider text-neutral-400">
                           Current Instance URL
                         </div>
-                        <code className="block truncate font-mono text-[11px] text-neutral-900 dark:text-neutral-100">
+                        <code className="block truncate font-mono text-[0.75rem] text-neutral-900 dark:text-neutral-100">
                           {currentSearchUrl}
                         </code>
                       </div>
                       <button
                         type="button"
                         onClick={() => copyText('current-url', currentSearchUrl)}
-                        className="inline-flex items-center gap-1 rounded-full pharol-glass-chip px-2.5 py-1 text-[11px] font-medium text-neutral-700 dark:text-neutral-200 shrink-0"
+                        className="inline-flex items-center gap-1 squircle-xs pharol-glass-chip px-2.5 py-1 text-[0.75rem] font-medium text-neutral-700 dark:text-neutral-200 shrink-0"
                       >
                         {copiedKey === 'current-url' ? (
                           <Check className="h-3 w-3 text-emerald-500" />
@@ -582,7 +677,7 @@ export function PrivacyModal({
                     type="button"
                     onClick={handleTestMcp}
                     disabled={mcpTestState === 'testing'}
-                    className="inline-flex items-center gap-1 rounded-full pharol-glass-chip px-3 py-1 text-[11px] font-medium text-neutral-700 dark:text-neutral-200"
+                    className="inline-flex items-center gap-1 squircle-xs pharol-glass-chip px-3 py-1 text-[0.75rem] font-medium text-neutral-700 dark:text-neutral-200"
                   >
                     <Play className="h-3 w-3" />
                     <span>{mcpTestState === 'testing' ? 'Testing...' : 'Test MCP'}</span>
@@ -591,7 +686,8 @@ export function PrivacyModal({
 
                 {mcpTestMsg && (
                   <div
-                    className={`rounded-2xl pharol-glass-inset px-3 py-2 text-[11px] font-mono ${
+                    role="status"
+                    className={`squircle-md pharol-glass-inset px-3 py-2 text-[0.75rem] font-mono ${
                       mcpTestState === 'ok'
                         ? 'text-emerald-700 dark:text-emerald-400'
                         : 'text-amber-700 dark:text-amber-400'
@@ -601,14 +697,14 @@ export function PrivacyModal({
                   </div>
                 )}
 
-                <div className="flex items-center justify-between gap-2 rounded-2xl pharol-glass-inset px-3 py-2">
-                  <code className="truncate font-mono text-[11px] text-neutral-900 dark:text-neutral-100">
+                <div className="flex items-center justify-between gap-2 squircle-md pharol-glass-inset px-3 py-2">
+                  <code className="truncate font-mono text-[0.75rem] text-neutral-900 dark:text-neutral-100">
                     {mcpUrl}
                   </code>
                   <button
                     type="button"
                     onClick={() => copyText('mcp-url', mcpUrl)}
-                    className="inline-flex items-center gap-1 rounded-full pharol-glass-chip px-2.5 py-1 text-[11px] font-medium text-neutral-700 dark:text-neutral-200 shrink-0"
+                    className="inline-flex items-center gap-1 squircle-xs pharol-glass-chip px-2.5 py-1 text-[0.75rem] font-medium text-neutral-700 dark:text-neutral-200 shrink-0"
                   >
                     {copiedKey === 'mcp-url' ? (
                       <Check className="h-3 w-3 text-emerald-500" />
@@ -619,27 +715,24 @@ export function PrivacyModal({
                   </button>
                 </div>
 
-                <div className="relative rounded-2xl border border-white/20 bg-black/85 backdrop-blur-md p-3 text-[11px] font-mono text-neutral-200 overflow-x-auto">
+                <OpticalAperture density="text" className="relative p-3 text-[0.75rem] font-mono text-neutral-200 overflow-x-auto">
                   <button
                     type="button"
                     onClick={() => copyText('mcp-json', mcpConfigSnippet)}
-                    className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[10px] text-neutral-100 hover:bg-white/25"
+                    className="absolute right-2 top-2 inline-flex items-center gap-1 squircle-xs bg-white/15 px-2.5 py-0.5 text-[0.6875rem] text-neutral-100 hover:bg-white/25"
                   >
                     {copiedKey === 'mcp-json' ? 'Copied' : 'Copy JSON'}
                   </button>
                   <pre className="leading-relaxed">{mcpConfigSnippet}</pre>
-                </div>
+                </OpticalAperture>
 
                 <div className="grid grid-cols-2 gap-1.5 pt-1">
                   {SEARX_MCP_TOOLS.map((t) => (
-                    <div
-                      key={t.name}
-                      className="rounded-2xl pharol-glass-inset px-2.5 py-1.5"
-                    >
-                      <div className="font-mono text-[11px] font-semibold text-neutral-900 dark:text-neutral-100">
+                    <div key={t.name} className="squircle-sm pharol-glass-inset px-2.5 py-1.5">
+                      <div className="font-mono text-[0.75rem] font-semibold text-neutral-900 dark:text-neutral-100">
                         {t.name}
                       </div>
-                      <div className="text-[10px] text-neutral-500 dark:text-neutral-400 truncate">
+                      <div className="text-[0.6875rem] text-neutral-500 dark:text-neutral-400 truncate">
                         {t.title}
                       </div>
                     </div>
@@ -647,24 +740,20 @@ export function PrivacyModal({
                 </div>
               </div>
 
-              {/* Optional Server-Side Rate-Limit Keys (Read-Only Status) */}
+              {/* Server Environment Summary */}
               <div className="space-y-2 pt-2 border-t border-neutral-900/10 dark:border-white/10">
                 <div className="font-semibold text-neutral-900 dark:text-neutral-100">
                   Upstream Rate-Limit Mode (Server Env)
                 </div>
-                <p className="text-[11px] leading-relaxed text-neutral-500 dark:text-neutral-400">
-                  All providers run keyless by default (except CORE v3). Add your own keys in the{' '}
+                <p className="text-[0.75rem] leading-relaxed text-neutral-500 dark:text-neutral-400">
+                  All providers run keyless by default (except CORE v3). Add your own keys in{' '}
                   <button
                     type="button"
                     onClick={() => setActiveTab('keys')}
                     className="underline font-medium text-neutral-800 dark:text-neutral-200"
                   >
-                    Keys &amp; Hosts
-                  </button>{' '}
-                  tab or set server keys in{' '}
-                  <code className="font-mono text-[10px] bg-neutral-900/10 dark:bg-white/10 px-1 py-0.5 rounded">
-                    .env
-                  </code>
+                    Keys &amp; Quotas
+                  </button>
                   .
                 </p>
                 <div className="grid grid-cols-2 gap-1.5">
@@ -673,21 +762,19 @@ export function PrivacyModal({
                     return (
                       <div
                         key={p.id}
-                        className="flex items-center justify-between gap-2 rounded-2xl pharol-glass-inset px-2.5 py-1.5 text-[11px]"
+                        className="flex items-center justify-between gap-2 squircle-sm pharol-glass-inset px-2.5 py-1.5 text-[0.75rem]"
                       >
                         <div className="min-w-0">
                           <div className="font-medium text-neutral-800 dark:text-neutral-200">
                             {p.label}
                           </div>
-                          <code className="block truncate font-mono text-[9px] text-neutral-400">
+                          <code className="block truncate font-mono text-[0.6875rem] text-neutral-400">
                             {p.varName}
                           </code>
                         </div>
                         <span
-                          className={`font-mono text-[10px] shrink-0 ${
-                            active
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : 'text-neutral-400'
+                          className={`font-mono text-[0.6875rem] shrink-0 ${
+                            active ? 'text-emerald-700 dark:text-emerald-400' : 'text-neutral-400'
                           }`}
                         >
                           {active ? 'Key Active' : 'Keyless'}
@@ -701,15 +788,58 @@ export function PrivacyModal({
           )}
         </div>
 
-        <div className="px-6 py-3 border-t border-neutral-900/10 dark:border-white/15 flex justify-end">
-          <button
-            onClick={handleClose}
-            className="rounded-full pharol-glass-chip px-4 py-1.5 text-xs font-medium text-neutral-700 hover:text-neutral-950 dark:text-neutral-200 dark:hover:text-white"
-          >
-            Close
-          </button>
+        {/* Modal Footer */}
+        <div className="px-6 py-3 border-t border-neutral-900/10 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="text-xs min-w-0">
+            {profileMsg ? (
+              <span
+                role={profileMsg.kind === 'error' ? 'alert' : 'status'}
+                className={
+                  profileMsg.kind === 'error'
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : 'text-emerald-700 dark:text-emerald-400'
+                }
+              >
+                {profileMsg.text}
+              </span>
+            ) : PROFILE_TABS.has(activeTab) && profileDirty ? (
+              <span className="text-amber-600 dark:text-amber-400">Unsaved profile changes</span>
+            ) : null}
+          </div>
+
+          <div className="flex items-center gap-2 ml-auto">
+            {PROFILE_TABS.has(activeTab) && (
+              <>
+                <button
+                  type="button"
+                  disabled={profileBusy}
+                  onClick={handleResetProfile}
+                  className="inline-flex items-center gap-1.5 squircle-sm pharol-glass-chip px-3 py-1.5 text-xs font-medium text-neutral-700 dark:text-neutral-200 disabled:opacity-50"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Reset to Defaults</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={profileBusy}
+                  onClick={handleSaveProfile}
+                  className="squircle-sm pharol-liquid-btn px-4 py-1.5 text-xs font-medium disabled:opacity-50"
+                >
+                  {profileBusy ? 'Saving…' : 'Save Changes'}
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={handleClose}
+              className="squircle-sm pharol-glass-chip px-4 py-1.5 text-xs font-medium text-neutral-700 hover:text-neutral-950 dark:text-neutral-200 dark:hover:text-white"
+            >
+              Close
+            </button>
+          </div>
         </div>
-      </div>
-    </div>
+      </OpticalGlassPane>
+    </dialog>
   );
 }

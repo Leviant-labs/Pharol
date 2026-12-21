@@ -3,7 +3,15 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { GET, PATCH, DELETE } from '../app/api/providers/route';
-import { openProviders, sealProviders, patchProviders, requestProviders, PROVIDER_COOKIE } from './provider-credentials';
+import {
+  openProviders,
+  sealProviders,
+  patchProviders,
+  providerOrigin,
+  requestProviders,
+  sameOrigin,
+  PROVIDER_COOKIE,
+} from './provider-credentials';
 
 process.env.PHAROL_CREDENTIAL_SECRET = randomBytes(32).toString('hex');
 const origin = 'https://pharol.example';
@@ -54,16 +62,26 @@ test('every remaining keyless provider accepts a saved user key', () => {
 test('settings return boolean status only and set HttpOnly/SameSite cookies; removal clears them', async () => {
   const response = await PATCH(request('PATCH', { openAlexApiKey: 'never-echo-this-key' }));
   assert.equal(response.status, 200);
+  const patchBody = await response.json();
+  assert.equal(patchBody.maxBytes, 2500);
+  assert.ok(typeof patchBody.usedBytes === 'number' && patchBody.usedBytes > 10);
   const cookie = response.headers.get('set-cookie')!;
   assert.match(cookie, /HttpOnly/i); assert.match(cookie, /SameSite=strict/i); assert.match(cookie, /Path=\//i);
   assert.ok(!cookie.includes('never-echo-this-key'));
   const saved = cookie.split(';')[0];
   const status = await GET(request('GET', undefined, saved));
   const text = await status.text();
-  assert.ok(!text.includes('never-echo-this-key')); assert.equal(JSON.parse(text).configured.openAlexApiKey, true);
+  assert.ok(!text.includes('never-echo-this-key'));
+  const statusJson = JSON.parse(text);
+  assert.equal(statusJson.configured.openAlexApiKey, true);
+  assert.equal(statusJson.maxBytes, 2500);
+  assert.equal(statusJson.usedBytes, patchBody.usedBytes);
   assert.match(status.headers.get('cache-control')!, /no-store/);
   const removed = await DELETE(request('DELETE', undefined, saved));
   assert.match(removed.headers.get('set-cookie')!, /Max-Age=0/i);
+  const delJson = await removed.json();
+  assert.equal(delJson.usedBytes, 2);
+  assert.equal(delJson.maxBytes, 2500);
 });
 
 test('settings fail closed for cross-origin writes and missing encryption configuration', async () => {
@@ -112,4 +130,42 @@ test('settings reject oversized bodies, missing origins, and hosted plaintext HT
     method: 'PATCH', headers: { Origin: 'http://pharol.example', 'Content-Type': 'application/json' }, body: '{}',
   });
   assert.equal((await PATCH(insecure)).status, 400);
+});
+
+test('patchProviders and openProviders preserve valid fields when ignoreUnknown is set', () => {
+  const merged = patchProviders(
+    { openAlexApiKey: 'keep-me' },
+    { futureProviderKey: 'unknown-v2', tavilyApiKey: 'tav-123' },
+    { ignoreUnknown: true }
+  );
+  assert.deepEqual(merged, { openAlexApiKey: 'keep-me', tavilyApiKey: 'tav-123' });
+
+  const sealed = sealProviders({ openAlexApiKey: 'roundtrip-key', jinaApiKey: 'jina-key' });
+  const reopened = openProviders(sealed);
+  assert.deepEqual(reopened, { openAlexApiKey: 'roundtrip-key', jinaApiKey: 'jina-key' });
+});
+
+test('providerOrigin and sameOrigin enforce scoped requireLoopbackFallback when PHAROL_ORIGIN is unset', () => {
+  const prevOrigin = process.env.PHAROL_ORIGIN;
+  delete process.env.PHAROL_ORIGIN;
+  try {
+    const publicReq = new NextRequest('https://pharol.example/api/search/profile', {
+      method: 'PUT',
+      headers: { Host: 'pharol.example', Origin: 'https://pharol.example' },
+    });
+    assert.equal(providerOrigin(publicReq), 'https://pharol.example');
+    assert.equal(sameOrigin(publicReq, true), true);
+    assert.throws(() => providerOrigin(publicReq, { requireLoopbackFallback: true }));
+    assert.equal(sameOrigin(publicReq, true, { requireLoopbackFallback: true }), false);
+
+    const loopbackReq = new NextRequest('http://127.0.0.1:3000/api/search/profile', {
+      method: 'PUT',
+      headers: { Host: '127.0.0.1:3000', Origin: 'http://127.0.0.1:3000' },
+    });
+    assert.equal(providerOrigin(loopbackReq, { requireLoopbackFallback: true }), 'http://127.0.0.1:3000');
+    assert.equal(sameOrigin(loopbackReq, true, { requireLoopbackFallback: true }), true);
+  } finally {
+    if (prevOrigin === undefined) delete process.env.PHAROL_ORIGIN;
+    else process.env.PHAROL_ORIGIN = prevOrigin;
+  }
 });
