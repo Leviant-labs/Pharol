@@ -8,7 +8,16 @@ platform-native binary for the current OS. Setting
 impersonating transport on supported installs.
 
 ```sh
-npm install -g @leviant-labs/pharol-cli
+# macOS / Linux (adds ~/.local/bin to PATH if needed)
+curl -fsSL https://raw.githubusercontent.com/Leviant-labs/Pharol/main/install.sh | sh
+
+# Windows PowerShell (adds %LOCALAPPDATA%\Pharol\bin to User PATH)
+# irm https://raw.githubusercontent.com/Leviant-labs/Pharol/main/install.ps1 | iex
+
+# npm (GitHub Release tarball, or registry once published)
+npm install -g https://github.com/Leviant-labs/Pharol/releases/download/v0.2.1/leviant-labs-pharol-cli-0.2.1.tgz
+# npm install -g @leviant-labs/pharol-cli
+
 pharol --version
 pharol search --json --engines duckduckgo,marginalia "public transport in Lisbon"
 pharol search --json --fusion rrf --no-ai "sqlite wal mode"

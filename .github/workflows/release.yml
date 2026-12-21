@@ -1,0 +1,103 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v0.2.1)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  id-token: write
+
+env:
+  NEXT_TELEMETRY_DISABLED: '1'
+
+jobs:
+  release:
+    name: release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Verify tag matches packages/cli/package.json version
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${INPUT_TAG}"
+          fi
+          case "$TAG" in
+            v*) TAG_VERSION="${TAG#v}" ;;
+            *) echo "Release tag must start with 'v' (got: $TAG)" >&2; exit 1 ;;
+          esac
+          PKG_VERSION="$(node -p "require('./packages/cli/package.json').version")"
+          if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
+            echo "Tag version ($TAG_VERSION) does not match packages/cli/package.json ($PKG_VERSION)" >&2
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${PKG_VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify install.sh line endings and syntax
+        run: |
+          if grep -q $'\r' install.sh; then
+            echo "install.sh contains CR line endings" >&2
+            exit 1
+          fi
+          sh -n install.sh
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: CLI tests
+        run: npm run test:cli
+
+      - name: CLI pack and installer smoke test
+        run: node scripts/cli-pack-smoke.cjs
+
+      - name: Build release assets
+        run: |
+          mkdir -p release-assets
+          npm run build:cli
+          npm pack ./packages/cli --pack-destination release-assets
+          cp install.sh install.ps1 release-assets/
+          (cd release-assets && sha256sum leviant-labs-pharol-cli-*.tgz install.sh install.ps1 > SHA256SUMS.txt)
+          cat release-assets/SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; uploading assets with --clobber"
+          else
+            gh release create "$TAG" --generate-notes --title "Pharol $TAG"
+          fi
+          gh release upload "$TAG" release-assets/* --clobber
+
+      - name: Publish to npm (optional, requires NPM_TOKEN secret)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "${NODE_AUTH_TOKEN}" ]; then
+            echo "::notice::NPM_TOKEN secret is not set; skipping npm registry publish (GitHub Release tarball is published)."
+            exit 0
+          fi
+          npm publish ./packages/cli --access public --provenance

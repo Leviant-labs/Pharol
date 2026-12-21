@@ -19,7 +19,7 @@ import { markdownToReaderContent } from './reader-helper';
 
 const PARALLEL_SEARCH_MCP_URL = 'https://search.parallel.ai/mcp';
 const PARALLEL_IMAGE_MCP_URL = 'https://mcp.parallel.ai/mcp';
-const PARALLEL_DEFAULT_TIMEOUT_MS = 4_500;
+const PARALLEL_DEFAULT_TIMEOUT_MS = 6_000;
 const MIN_REINIT_BUDGET_MS = 1_500;
 
 function sessionStoreKey(endpoint: string, apiKey?: string): string {

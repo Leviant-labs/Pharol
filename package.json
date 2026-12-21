@@ -9,6 +9,7 @@
     "build": "next build",
     "build:cli": "node scripts/stage-cli.cjs && tsc -p packages/cli/tsconfig.build.json",
     "pack:cli": "npm run build:cli && npm pack ./packages/cli",
+    "install:cli": "node scripts/install-cli-local.cjs",
     "test:cli": "node scripts/stage-cli.cjs && tsc -p packages/cli/tsconfig.build.json && node --test scripts/cli.test.cjs",
     "smoke:cli": "node scripts/cli-pack-smoke.cjs",
     "start": "next start",
