@@ -207,6 +207,7 @@ export interface SearchResponse {
   hasMore?: boolean;
   cacheHit?: boolean;
   engineHealth?: EngineHealth[];
+  warnings?: string[];
 }
 
 export interface WeatherData {

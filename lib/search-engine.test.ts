@@ -1064,5 +1064,110 @@ test('Phase 3 tier-partitioned cache keys, !docs routing, logical publisher dedu
   }
 });
 
+test('runMetasearch forwards quoted phrases upstream and relaxes exact-phrase filtering with a warning', async () => {
+  const requestedUrls: string[] = [];
+  const origFetch = globalThis.fetch;
+  const prevTransport = process.env.PHAROL_WEB_TRANSPORT;
+  process.env.PHAROL_WEB_TRANSPORT = 'fetch';
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    requestedUrls.push(u);
+    if (u.includes('marginalia-search.com')) {
+      return new Response(
+        JSON.stringify({
+          results: [
+            {
+              url: 'https://example.org/surpluszz-notes',
+              title: 'Surpluszz notes on qqzz matters',
+              description: 'qqzz and phrase appear separately in this surpluszz page.',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(JSON.stringify({ results: [], items: [], crates: [], hits: [] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as unknown as typeof fetch;
+
+  try {
+    clearSearchCache();
+    const resp = await runMetasearch({
+      rawQuery: '"qqzz missing phrase" surpluszz',
+      category: 'all',
+      page: 1,
+      enginesParam: 'marginalia',
+    });
+
+    // Quoted phrase is forwarded upstream (with quotes) to modular adapters
+    const margUrl = requestedUrls.find((u) => u.includes('marginalia-search.com'));
+    assert.ok(margUrl, 'Marginalia adapter should have been queried');
+    assert.equal(new URL(margUrl).searchParams.get('query'), '"qqzz missing phrase" surpluszz');
+
+    // Snippets lack the verbatim phrase, so relaxation keeps closest matches + warns
+    assert.ok(resp.results.length >= 1, 'Relaxed exact-phrase filtering should keep closest matches');
+    assert.ok(
+      resp.warnings?.some((w) => w.includes('Exact quoted phrase did not appear verbatim')),
+      'Expected exact-phrase relaxation warning'
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+    clearSearchCache();
+    if (prevTransport === undefined) delete process.env.PHAROL_WEB_TRANSPORT;
+    else process.env.PHAROL_WEB_TRANSPORT = prevTransport;
+  }
+});
+
+test('runMetasearch warns on Boolean OR and includeSyntheticFallbacks:false returns empty results with warnings', async () => {
+  const origFetch = globalThis.fetch;
+  const prevTransport = process.env.PHAROL_WEB_TRANSPORT;
+  process.env.PHAROL_WEB_TRANSPORT = 'fetch';
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ results: [], items: [], crates: [], hits: [] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })) as unknown as typeof fetch;
+
+  try {
+    clearSearchCache();
+    const resp = await runMetasearch({
+      rawQuery: 'cats OR dogs',
+      category: 'all',
+      page: 1,
+      enginesParam: 'marginalia',
+      includeSyntheticFallbacks: false,
+    });
+    assert.deepEqual(resp.results, []);
+    assert.ok(!resp.enginesUsed.includes('searx-indexer'));
+    assert.ok(
+      resp.warnings?.some((w) => w.includes('Boolean OR operators are treated literally')),
+      'Expected Boolean OR warning'
+    );
+    assert.ok(
+      resp.warnings?.some((w) => /broadening your query|cooling down/.test(w)),
+      'Expected broadening/degraded empty-result warning'
+    );
+
+    // Default (fallbacks enabled) still injects synthetic Wikipedia/GitHub links on empty results
+    clearSearchCache();
+    const withFallbacks = await runMetasearch({
+      rawQuery: 'cats OR dogs',
+      category: 'all',
+      page: 1,
+      enginesParam: 'marginalia',
+    });
+    assert.ok(withFallbacks.results.some((r) => r.id.startsWith('fallback-')));
+    assert.ok(withFallbacks.enginesUsed.includes('searx-indexer'));
+    assert.ok(withFallbacks.warnings?.some((w) => w.includes('Boolean OR operators')));
+  } finally {
+    globalThis.fetch = origFetch;
+    clearSearchCache();
+    if (prevTransport === undefined) delete process.env.PHAROL_WEB_TRANSPORT;
+    else process.env.PHAROL_WEB_TRANSPORT = prevTransport;
+  }
+});
+
 
 
