@@ -38,6 +38,7 @@ server itself, normally launched by the MCP client). There is no
 | Paper by topic/seeds | `pharol_paper` `action:"search"` | `pharol_paper` `action:"get"` → `citing`/`referenced` → `fulltext` |
 | "What does this DOI say / cite / get cited by?" | `pharol_paper` `action:"get"` with the exact DOI/OpenAlex ID | `citing` + `referenced` + `fulltext` (see workflow) |
 | Page content behind a search snippet | `pharol_read { url }` | quote from the extracted Markdown, citing the URL |
+| Read/compare several pages at once | `pharol_read { urls: [u1, u2, …] }` (1..5 URLs) | one document per URL; then page long docs with `maxChars`/`offset` |
 | "Which engines/fusion are active?" | `pharol_config { action:"show" }` | adjust per-call policy on the next search instead of editing files |
 
 Rules of thumb: search first, read second, cite URLs always. Snippets are
@@ -88,6 +89,21 @@ absence. Inspect the active defaults first with
 `pharol_config { action: "show" }` (CLI: `pharol config show`, look at
 `fusion.method`).
 
+### Response echo: `parsedQuery` & `warnings`
+
+Every `pharol_search` response echoes the parsed form of your query as
+`parsedQuery` (raw/clean query plus the recognised bang, `timeRange`,
+region/news overrides, `site`, `filetype`, title/exact-phrase and excluded
+terms) and may add `warnings` when an operator was dropped, rewritten, or
+looked ambiguous. Glance at `parsedQuery.cleanQuery` + `warnings` before
+trusting surprising results — if the echo does not match the user's intent,
+fix the query (usually by simplifying it) and search again.
+
+Query-crafting tip: prefer concise natural keywords plus `!bangs` /
+`from:` / `in:` operators; avoid unnecessary `OR` chains — the fusion
+ranking handles synonym/expansion coverage better than hand-built boolean
+queries, and long `OR` chains mostly add noise.
+
 ## `pharol_read` — Markdown workflow
 
 1. Take the exact result URL from `pharol_search` (or a user-supplied
@@ -100,6 +116,30 @@ absence. Inspect the active defaults first with
    `accessBlocked`/`isFallback` is set, say the direct text was unavailable
    and cite a reachable open-access alternative instead of inventing content.
 4. Cite the original URL (and `resolvedUrl` when present) in the answer.
+
+### Batch reading, size caps & pagination
+
+- **Batch:** `pharol_read { urls: ["https://…/a", "https://…/b"] }` reads
+  1..5 URLs in one call and returns one document per URL, so you can verify
+  several top hits without five round-trips. Prefer batching over sequential
+  single reads when comparing sources.
+- **Size cap:** `maxChars` (default `16000`) bounds how much Markdown one
+  call returns, keeping long pages from flooding the context window.
+- **Pagination:** when a document is truncated, re-call with
+  `offset: <nextOffset>` (and the same `maxChars`) to continue where the
+  previous chunk stopped. CLI equivalents: `pharol read --max-chars <n>
+  --offset <n> <url>`.
+
+### YAML frontmatter on Markdown output
+
+Markdown output starts with a small YAML frontmatter block describing how
+the page was obtained: `extractor` (which extractor served it), `access`
+(the page's access type) and `accessBlocked` (whether the direct text was
+gated/unavailable), plus `chars` (characters returned in this chunk),
+`truncated` (whether more remains) and `nextOffset` (pass as `offset` for
+the next chunk; absent/false when the document is complete). Read the
+frontmatter before quoting — `accessBlocked: true` means cite an accessible
+alternative instead of the blocked page.
 
 ## `pharol_paper` — citation-graph workflow
 
@@ -121,6 +161,23 @@ absence. Inspect the active defaults first with
    keeps the OA landing/PDF links from `get` — cite those, never hallucinate
    fulltext. `action: "status"` shows OpenAlex quota/key status safely.
 
+## Installing the plugin into an AI client (CLI only)
+
+The published CLI bundles this plugin, so a user can wire Pharol into their
+client from a terminal instead of hand-copying config:
+
+```sh
+pharol plugin install antigravity     # or: claude | opencode | cursor
+pharol plugin print-config             # print the MCP config snippet for manual setup
+```
+
+`pharol plugin install <host>` writes the host's MCP registration (and
+skill/rules where the host supports them); `pharol plugin print-config`
+prints the same stdio config (`npx -y @leviant-labs/pharol-cli mcp`) for
+pasting into host settings. Restart the client afterwards so the four MCP
+tools appear. This is a CLI-only flow — there is intentionally no
+`pharol_plugin` MCP tool.
+
 ## Secret safety (non-negotiable)
 
 Provider keys live in the **shared vault** (`~/.pharol/credentials.enc`,
@@ -132,8 +189,10 @@ such as `TAVILY_API_KEY`). The MCP server reads the vault itself.
 - Never print/store keys returned by any tool — `pharol keys list --json`
   and `pharol_config` only ever show masked/configured status.
 - If a needed key is missing, tell the user to run
-  `pharol keys set <provider> <value>` (or set the env var + `pharol keys import-env`)
-  in their own terminal, then retry. Keyless engines still cover most queries.
+  `pharol keys set <provider>` (hidden prompt, or `--stdin` piped input —
+  never pass a secret as a command-line argument / argv) or set the env var +
+  `pharol keys import-env` in their own terminal, then retry. Keyless
+  engines still cover most queries.
 
 ## CLI quick reference
 
@@ -142,6 +201,9 @@ pharol --version                 # -v works too
 pharol search --json --no-ai "query"          # deterministic core-only
 pharol search --json "!news from:today in:portugal ..."
 pharol read --format markdown https://example.org/page
+pharol read --max-chars 8000 --offset 16000 https://example.org/long-page   # next chunk
+pharol plugin install claude          # antigravity | claude | opencode | cursor
+pharol plugin print-config            # MCP config snippet for manual setup
 pharol paper search "topic" --json
 pharol paper citing 10.1038/nature12373 --json
 pharol keys list --json          # masked status, never raw secrets

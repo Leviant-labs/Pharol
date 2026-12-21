@@ -1,7 +1,7 @@
 {
   "name": "pharol",
   "displayName": "Pharol Search",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Privacy-focused metasearch, page reader, and academic citation search for AI clients. Agents search the web, code, news, and papers through one compact local MCP server with a shared credential vault.",
   "author": {
     "name": "Leviant Labs",
