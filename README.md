@@ -229,16 +229,43 @@ External MCP clients can use explicit `x-pharol-*-key` headers (see
 
 ### Standalone CLI & Compact 4-Tool MCP
 
-From a source checkout after `npm ci`, build and install the local npm tarball (published as `@leviant-labs/pharol-cli` under `AGPL-3.0-or-later`):
+Install `@leviant-labs/pharol-cli` (`AGPL-3.0-or-later`) and put `pharol` on `PATH` using any method below:
 
-```bash
-npm run pack:cli
-npm install -g ./leviant-labs-pharol-cli-0.2.0.tgz
+**macOS / Linux (`curl`, no sudo required):**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Leviant-labs/Pharol/main/install.sh | sh
+```
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/Leviant-labs/Pharol/main/install.ps1 | iex
+```
+
+**npm (GitHub Release tarball or registry):**
+
+```sh
+npm install -g https://github.com/Leviant-labs/Pharol/releases/download/v0.2.1/leviant-labs-pharol-cli-0.2.1.tgz
+# Or once published to the npm registry:
+# npm install -g @leviant-labs/pharol-cli
+```
+
+**From a source checkout:**
+
+```sh
+npm ci && npm run install:cli
+```
+
+Quick start:
+
+```sh
 pharol --version
 pharol search --json "!news from:today in:portugal"
 pharol search --json --fusion rrf --no-ai "sqlite wal mode"
 pharol read --format markdown https://en.wikipedia.org/wiki/Lisbon
 pharol paper search --sources fast "retrieval augmented generation"
+pharol plugin install antigravity   # or: claude | opencode | cursor
 pharol keys list
 pharol config show
 pharol config set fusion.method consensus

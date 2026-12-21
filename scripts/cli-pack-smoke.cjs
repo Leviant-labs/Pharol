@@ -309,6 +309,79 @@ async function main() {
       stdio: 'inherit',
     });
 
+    log(`checking platform installer (${isWindows ? 'install.ps1' : 'install.sh'})`);
+    const installerInstallDir = path.join(tmp, 'installer-prefix');
+    const installerBinDir = path.join(tmp, 'installer-bin');
+    const installerEnv = {
+      ...cliEnv,
+      PHAROL_TARBALL_PATH: tarballPath,
+      PHAROL_INSTALL_DIR: installerInstallDir,
+      PHAROL_BIN_DIR: installerBinDir,
+      PHAROL_NO_MODIFY_PATH: '1',
+    };
+    if (isWindows) {
+      const psExe = (() => {
+        for (const candidate of ['pwsh.exe', 'powershell.exe']) {
+          try {
+            execFileSync(candidate, ['-NoProfile', '-Command', 'exit 0'], { stdio: 'ignore' });
+            return candidate;
+          } catch {
+            // try next
+          }
+        }
+        throw new Error('Neither pwsh.exe nor powershell.exe found for install.ps1 smoke test');
+      })();
+      execFileSync(
+        psExe,
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(repoRoot, 'install.ps1')],
+        { env: installerEnv, stdio: 'inherit', timeout: 180_000 },
+      );
+      const shimCmd = path.join(installerBinDir, 'pharol.cmd');
+      assert.ok(fs.existsSync(shimCmd), `install.ps1 must create shim: ${shimCmd}`);
+      const instVer = execFileSync('cmd.exe', ['/d', '/s', '/c', shimCmd, '--version'], {
+        encoding: 'utf8',
+        env: installerEnv,
+        timeout: 60_000,
+      }).trim();
+      assert.equal(instVer, cliPackage.version, 'install.ps1 shim --version must match package version');
+      const instPlugin = JSON.parse(
+        execFileSync('cmd.exe', ['/d', '/s', '/c', shimCmd, 'plugin', 'print-config', '--json'], {
+          encoding: 'utf8',
+          env: installerEnv,
+          timeout: 60_000,
+        }),
+      );
+      assert.ok(
+        instPlugin.mcpServers && instPlugin.mcpServers.pharol,
+        'install.ps1 shim plugin print-config must emit mcpServers.pharol',
+      );
+    } else {
+      const installShPath = path.join(repoRoot, 'install.sh');
+      const rawSh = fs.readFileSync(installShPath);
+      assert.ok(!rawSh.includes(13), 'install.sh must use LF line endings (no CR bytes)');
+      execFileSync('sh', ['-n', installShPath], { stdio: 'inherit' });
+      execFileSync('sh', [installShPath], { env: installerEnv, stdio: 'inherit', timeout: 180_000 });
+      const shimBin = path.join(installerBinDir, 'pharol');
+      assert.ok(fs.existsSync(shimBin), `install.sh must create shim: ${shimBin}`);
+      const instVer = execFileSync(shimBin, ['--version'], {
+        encoding: 'utf8',
+        env: installerEnv,
+        timeout: 60_000,
+      }).trim();
+      assert.equal(instVer, cliPackage.version, 'install.sh shim --version must match package version');
+      const instPlugin = JSON.parse(
+        execFileSync(shimBin, ['plugin', 'print-config', '--json'], {
+          encoding: 'utf8',
+          env: installerEnv,
+          timeout: 60_000,
+        }),
+      );
+      assert.ok(
+        instPlugin.mcpServers && instPlugin.mcpServers.pharol,
+        'install.sh shim plugin print-config must emit mcpServers.pharol',
+      );
+    }
+
     log('all smoke checks passed');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
