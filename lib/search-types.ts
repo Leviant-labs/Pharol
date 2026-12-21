@@ -32,6 +32,9 @@ export interface UserProviderConfig {
   parallelApiKey?: string;
   keenableApiKey?: string;
   tinyfishApiKey?: string;
+  marginaliaApiKey?: string;
+  youApiKey?: string;
+  jinaApiKey?: string;
   openDeepWikiUrl?: string;
 }
 
@@ -52,6 +55,7 @@ export interface EngineHealth {
   status: 'ok' | 'empty' | 'timeout' | 'error' | 'disabled' | 'cooldown';
   count: number;
   durationMs: number;
+  tier?: 'keyless' | 'keyed';
 }
 
 export interface SearchResult {
@@ -59,6 +63,8 @@ export interface SearchResult {
   title: string;
   url: string;
   displayedUrl: string;
+  publisherUrl?: string;
+  sourceDomain?: string;
   snippet: string;
   engine: string;
   category: SearchCategory;
@@ -179,6 +185,8 @@ export interface ParsedQuery {
   inTitle?: string;
   bang?: BangDefinition;
   regionOverride?: SearchRegion;
+  newsAccess?: NewsAccessFilter;
+  newsTopic?: 'TOP' | 'TECHNOLOGY' | 'SCIENCE' | 'BUSINESS';
 }
 
 export interface SearchResponse {
@@ -259,9 +267,18 @@ export interface ReaderContent {
   type: 'article' | 'video' | 'image' | 'pdf';
   embedUrl?: string;
   pdfUrl?: string;
-  extractor?: 'direct' | 'wikipedia' | 'arxiv' | 'github' | 'deepwiki' | 'jina-reader' | 'firecrawl' | 'keenable' | 'fallback';
+  extractor?: 'direct' | 'wikipedia' | 'arxiv' | 'github' | 'deepwiki' | 'jina-reader' | 'firecrawl' | 'keenable' | 'tavily' | 'parallel' | 'exa' | 'you' | 'fallback';
   accessType?: AccessType;
   accessBlocked?: boolean;
   isFallback?: boolean;
   fallbackNotice?: string;
 }
+
+export type {
+  SearchProfile,
+  AiPoolConfig,
+  ExecutionStrategy,
+  SelectionMode,
+  FusionMethod,
+  SearchPolicyOverrides,
+} from './search/profile-schema';

@@ -1,23 +1,24 @@
 import { NextResponse } from 'next/server';
+import { getCapabilitiesEnvMap } from '@/lib/providers/manifest';
+import { snapshotKeylessStatus } from '@/lib/server-cache';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  return NextResponse.json({
-    envKeysActive: {
-      exa: Boolean(process.env.EXA_API_KEY),
-      parallel: Boolean(process.env.PARALLEL_API_KEY),
-      tavily: Boolean(process.env.TAVILY_API_KEY),
-      firecrawl: Boolean(process.env.FIRECRAWL_API_KEY),
-      keenable: Boolean(process.env.KEENABLE_API_KEY),
-      tinyfish: Boolean(process.env.TINYFISH_API_KEY),
-      context7: Boolean(process.env.CONTEXT7_API_KEY),
-      semanticscholar: Boolean(process.env.SEMANTIC_SCHOLAR_API_KEY),
-      core: Boolean(process.env.CORE_API_KEY),
-      openalex: Boolean(process.env.OPENALEX_API_KEY),
-      github: Boolean(process.env.GITHUB_TOKEN),
-      gemini: Boolean(process.env.GEMINI_API_KEY),
+  const envKeysActive: Record<string, boolean> = {};
+  for (const [key, envName] of Object.entries(getCapabilitiesEnvMap())) {
+    envKeysActive[key] = Boolean(process.env[envName]);
+  }
+  envKeysActive.gemini = Boolean(process.env.GEMINI_API_KEY);
+
+  return NextResponse.json(
+    {
+      envKeysActive,
+      keylessStatus: snapshotKeylessStatus(),
+      mcpEndpoint: '/api/mcp',
+      openSearchUrl: '/opensearch.xml',
+      searchTemplate: '/?q={searchTerms}',
     },
-    mcpEndpoint: '/api/mcp',
-    openSearchUrl: '/opensearch.xml',
-    searchTemplate: '/?q={searchTerms}',
-  });
+    { headers: { 'Cache-Control': 'private, no-store' } }
+  );
 }

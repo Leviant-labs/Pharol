@@ -5,35 +5,49 @@ sources, fuse the results with reciprocal-rank fusion, and render them without
 any server-side persistence of what you searched.
 
 Pharol is a Next.js App Router application with its own ranking layer and a
-self-hosted MCP server. Its Google, Bing and DuckDuckGo web adapters adapt
-SearXNG request and parsing logic directly into TypeScript. No separate
-SearXNG service, Python runtime or `engines.yml` is required.
+self-hosted MCP server. Its DuckDuckGo web adapter adapts SearXNG request and
+parsing logic directly into TypeScript (Google and Bing HTML scrapers have been
+removed). No separate SearXNG service, Python runtime or `engines.yml` is
+required.
 
 ## What it does
 
-- **Unified web search** across keyless providers (Tavily, Firecrawl, FreeSerp,
-  TinyFish, Marginalia, Wikipedia), HTML SERPs (Google, Bing, DuckDuckGo),
-  and optional keyed providers.
+- **Unified web search** across core keyless engines (Wikipedia, DuckDuckGo
+  HTML, Marginalia v2), a keyless-first AI provider pool (Keenable, Tavily,
+  Parallel, Exa, You.com, Firecrawl, TinyFish, Jina), `grep.app` for code, and
+  optional user/operator API keys for overflow and rate-limit headroom.
 - **Vertical modes**: web, images, videos, news, code, science. Each vertical
-  pulls from sources that actually have that kind of data (GitHub/npm/crates/PyPI
-  for code; arXiv/OpenAlex/CrossRef/Europe PMC/PubMed for papers).
-- **Result fusion**: RRF over per-engine rank positions, with a consensus bonus
-  when independent engines return the same normalized URL, plus recency, lexical,
-  regional-TLD, citation and repository-star boosts. Duplicate hosts are damped
-  so one site cannot flood the top of the page.
-- **Query syntax**: `site:`, `filetype:`, `"exact phrases"`, `-exclusions`,
-  `intitle:`, time ranges, and bangs (`!gh`, `!docs`, `!paper`, `!arxiv`,
-  `!dataset`, `!news`, `!img`, `!vid`, `!wiki`, `!pkg`, `!so`, `!hn`,
-  `!deepwiki`).
+  pulls from sources that actually have that kind of data (`grep.app`/GitHub/
+  npm/crates/PyPI/Docs for code; OpenAlex/Europe PMC/Crossref/arXiv/PubMed/
+  HAL/INSPIRE/DataCite/CORE/Exa for papers; regional open wires & Google News
+  for news).
+- **Configurable result fusion**: calibrated RRF (`rrf`), `consensus`,
+  `weighted`, and `recency` modes over per-engine rank positions, with a
+  single-family consensus bonus (`bing-news-index` deduplication), recency,
+  lexical, regional-TLD, citation and repository-star boosts, and domain
+  diversity dampening.
+- **Query syntax & per-request policy overrides**: `site:`, `filetype:`,
+  `"exact phrases"`, `-exclusions`, `intitle:`, time ranges, bangs (`!gh`,
+  `!docs`, `!paper`, `!arxiv`, `!dataset`, `!news`, `!img`, `!vid`, `!wiki`,
+  `!pkg`, `!so`, `!hn`, `!deepwiki`), and ephemeral `fusion`, `strategy`,
+  `tier1`, `noAi`, `engines`, and `profile` overrides.
 - **Instant answers** computed locally: arithmetic, unit conversion, time zones,
   color conversion, developer utilities, without a search request.
 - **Reader mode**: server-side extraction with per-source handlers (Wikipedia,
-  arXiv, GitHub, DeepWiki) and fallbacks for the rest.
-- **Local-first state**: history, bookmarks, theme, region and engine preferences
-  live in `localStorage`. Optional provider keys use an authenticated encrypted,
-  HttpOnly cookie with an eight-hour expiry. No database is required.
+  arXiv, GitHub, DeepWiki), subscription paywall protection, and a keyless-first
+  external reader cascade (`jina-reader`, `keenable`, `firecrawl`, `tavily`,
+  `parallel`, `exa`, `you`).
+- **Local-first state & profile config**: history, bookmarks, and theme
+  preferences live in `localStorage` (legacy active-engine `localStorage` keys
+  are retired via `purgeLegacyEngineStorage()`), while search defaults, AI
+  pools, fusion weights, and custom OPML RSS feeds persist in
+  `~/.pharol/config.json` (managed via `/api/config`, the **Settings** dialog,
+  or `pharol config`). Optional provider keys use an authenticated encrypted,
+  HttpOnly cookie (`<= 2,500 B` payload budget) with an eight-hour expiry. No
+  database is required.
 - **MCP server** at `/api/mcp` exposing `web_search`, `news_search`,
-  `academic_search`, `read_webpage`, `suggest_queries`, `get_weather`, plus six
+  `academic_search` (with optional `fusion`, `strategy`, `engines`, `noAi`
+  overrides), `read_webpage`, `suggest_queries`, `get_weather`, plus six
   Paper Search/OpenAlex tools described below.
 - **OpenSearch** descriptor at `/opensearch.xml` for browser search-bar
   integration.
@@ -41,31 +55,78 @@ SearXNG service, Python runtime or `engines.yml` is required.
 ## Architecture
 
 ```
-app/page.tsx                  single-page shell, vertical routing
-components/                   one view per vertical + reader/privacy modals
-app/api/search/route.ts       entry point; parses params, extracts user keys
-app/api/search/stream/route.ts incremental result batches
-lib/server-search.ts          runMetasearch(): engine fan-out, health, fusion
-lib/web-engines.ts            SearXNG-derived Google/Bing/DDG web adapters
-lib/browser-transport.ts      in-process TLS/HTTP browser impersonation
-lib/search-engine.ts          query parsing, ranking, HTML/markdown extraction
-lib/server-cache.ts           in-process LRU + per-engine cooldown
-lib/local-storage.ts          browser persistence (history and preferences)
-lib/provider-credentials.ts   encrypted per-user provider cookies
+app/page.tsx                  single-page shell, vertical routing, profile hydration
+app/api/config/route.ts       local GET/PUT/DELETE profile & redacted cooldowns
+app/api/search/route.ts       entry point; parses params & policy overrides
+app/api/search/stream/route.ts incremental result batches (SSE)
+app/api/answer/route.ts       optional Gemini synthesis over retrieved sources
+components/                   vertical views, modals, Settings dialog (`components/settings/`)
+lib/server-search.ts          runMetasearch(): engine fan-out, AI pools, health, fusion
+lib/providers/                manifest + web (ddg/marginalia/grep-app), AI, & news adapters
+lib/search/                   profile schema/storage, keyless-first runtime, fusion, OPML
+lib/web-engines.ts            compatibility wrapper over DuckDuckGo & Marginalia adapters
+lib/browser-transport.ts      in-process TLS/HTTP browser impersonation (`impit`)
+lib/search-engine.ts          query parsing, ranking re-exports, HTML/markdown helpers
+lib/server-cache.ts           split-tier (keyless/keyed) cooldown ledger & partitioned cache
+lib/local-storage.ts          browser persistence (history, bookmarks, theme; legacy purge)
+lib/provider-credentials.ts   encrypted per-user provider cookies (`2,500 B` cap)
 lib/openalex.ts               scoped OpenAlex cache, quotas and metadata
 lib/paper-tools.ts            integrated Paper Search workflows
 lib/instant-tools.ts          deterministic instant answers
-app/api/answer/route.ts       optional Gemini synthesis over retrieved sources
 ```
 
-Every engine is wrapped by `trackEngine()`, which records status, item count and
-latency into an `engineHealth` array that the UI renders as a per-engine strip.
-Timeouts are 3.5–4s per engine; a `429`/`402` puts that engine into a
-three-minute cooldown instead of retrying it for every query.
+Every engine is wrapped by `trackEngine()` / runtime tier executors, which
+record status, tier (`keyless` | `keyed`), item count and latency into an
+`engineHealth` array that the UI renders cleanly. Upstream `429`/`402`/challenge
+responses enter split-tier cooldowns (`keyless` vs `keyed`) so a rate-limited
+keyless tier overflows cleanly to a configured key without blocking other paths.
 
-Search responses are cached in process memory (3 min, 100 entries) and that
-cache is bypassed entirely when the caller supplies their own API keys, so
-key-scoped results are never served to another caller.
+Search responses are cached in process memory (`180s` TTL, up to `100` entries),
+partitioned by query, active profile hash, tier provenance, and category key
+hash so keyed results and user-supplied credentials are never leaked across
+callers.
+
+## System Overview
+
+Pharol fans out a single user or MCP query across web, AI, news, code, media,
+and academic sources under a keyless-first execution policy, fuses results
+in-process via configurable rank fusion (`rrf`, `consensus`, `weighted`,
+`recency`), and avoids any remote database or search-history storage. State is
+split between browser `localStorage` (history, bookmarks, UI preferences),
+`~/.pharol/config.json` (local search profile & OPML feeds), an optional
+AES-256-GCM encrypted `HttpOnly` cookie (`__Host-` in production, `2,500 B`
+cookie budget) for user-supplied provider keys, and an ephemeral per-process
+split-tier LRU cache + cooldown ledger.
+
+## Subdirectories & System Boundaries
+
+- `app`: [app/README.md](./app/README.md) - Next.js App Router root (`layout.tsx`, `page.tsx`, `globals.css`), `/opensearch.xml`, and backend API routes under `./app/api/README.md`.
+- `components`: [components/README.md](./components/README.md) - Client-side React UI components including Optical Void Glass primitives (`OpticalVoidCanvas`, `OpticalGlassPane`), navigation, landing widgets, vertical search views, AI synthesis (`UnifiedAnswerBox`), native `<dialog>` Settings tabs (`components/settings/`), and `ReaderModeModal`.
+- `hooks`: [hooks/README.md](./hooks/README.md) - Client-side React hooks (`useIsMobile`) for responsive viewport detection.
+- `lib`: [lib/README.md](./lib/README.md) - Core metasearch orchestration (`runMetasearch`), modular adapters under `lib/providers/`, profile/runtime/fusion under `lib/search/`, `impit` browser transport, split-tier caching/cooldowns, news/reader/OpenAlex/paper tools, AES-256-GCM credential sealing, MCP tool definitions, and CLI entry point.
+- `scripts`: [scripts/README.md](./scripts/README.md) - CLI staging (`stage-cli.cjs`), offline fetch fixtures (`fixtures/cli-fetch.cjs`), and CLI subprocess E2E tests (`cli.test.cjs`).
+- `stress`: [stress/README.md](./stress/README.md) - Offline stress, protocol, and soak testing harness (`mock.cjs`, `run-protocol.cjs`, `run-load.cjs`, `soak.cjs`) using a preloaded `globalThis.fetch` mock.
+
+## Global Invariants
+
+- **Zero server-side query history**: Search queries, history, and bookmarks are never stored in a server database; history and bookmarks live in browser `localStorage` while local search settings live in `~/.pharol/config.json` (and `/api/config` enforces loopback + same-origin guards).
+- **Tier & credential cache isolation**: `runMetasearch` partitions cache keys by tier provenance and `computeCategoryKeyHash`, and `provider-credentials` binds encrypted cookies to `sameOrigin(req)` (`<= 2,500 B` sealed payload budget) with `Cache-Control: private, no-store` and `Vary: Cookie`.
+- **Engine-family consensus fairness**: `deduplicateAndRank` / `fuseAndRankResults` groups `duckduckgo-news` and `bing-news` under `bing-news-index` so multi-engine consensus bonuses are awarded at most once per distinct engine family.
+- **Explicit split-tier cooldowns**: `duckduckgo` raises `cooldown` on anomaly/challenge pages and HTTP `429`/`402`/`403` errors enter `keyless` vs `keyed` cooldown records in `server-cache.ts` rather than masking blocks as empty successes.
+- **Read-only MCP tool contract**: All 12 tools in `SEARX_MCP_TOOLS` (`lib/mcp-tools.ts`) declare `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, and `openWorldHint: true`, with fail-closed `-32602` validation on policy arguments.
+
+## Global Side Effects
+
+- **Outbound HTTP/HTTPS & JSON-RPC requests**: Initiated by `lib/` adapters (`browserFetch`, `web-engines`, `server-search`, `news-service`, `reader-service`, `openalex`, `paper-tools`) and `app/api/` routes (`answer`, `suggest`, `weather`).
+- **In-process memory state**: `server-cache.ts` (`searchCache`, `engineCooldownUntil`), `web-engines.ts` (`ddgTokens`), `openalex.ts` (`cache`, `limits`, `pending`), and `browser-transport.ts` (`clients`) mutate module-scoped `Map`s.
+- **Browser storage & DOM**: `lib/local-storage.ts` and `components/` read/write `localStorage`, mutate `document.documentElement.classList` (`dark`), and manage `navigator.clipboard` / `window.history.pushState`.
+- **HTTP-only cookies & environment**: `app/api/providers` sets/clears `PROVIDER_COOKIE`; `lib/provider-config.ts`, `lib/provider-credentials.ts`, and `app/api/answer` read `process.env` secrets/keys.
+
+## System Verification
+
+- Run: `npm test`
+- CLI subprocess tests: `npm run test:cli`
+- Lint: `npm run lint`
 
 ## AI answers (optional)
 
@@ -120,28 +181,21 @@ EXA_API_KEY=          # Exa MCP: keyless baseline, key raises limits
 PARALLEL_API_KEY=     # Parallel MCP
 TAVILY_API_KEY=       # Tavily: keyless via X-Tavily-Access-Mode
 FIRECRAWL_API_KEY=    # Firecrawl: /v2/search is keyless
-KEENABLE_API_KEY=     # Keenable MCP
-TINYFISH_API_KEY=     # TinyFish web search
+KEENABLE_API_KEY=     # Keenable MCP (public keyless /mcp-public -> keyed /mcp)
+TINYFISH_API_KEY=     # TinyFish web/news search
+YOU_API_KEY=          # You.com search/extract
+MARGINALIA_API_KEY=   # Marginalia v2 (`public` keyless -> keyed `API-Key`)
+JINA_API_KEY=         # Jina Reader & Search (`r.jina.ai` / `s.jina.ai`)
 CONTEXT7_API_KEY=
 SEMANTIC_SCHOLAR_API_KEY=
 CORE_API_KEY=
 OPENALEX_API_KEY=
-GITHUB_TOKEN=          # raises GitHub search rate limit
+GITHUB_TOKEN=         # raises GitHub search rate limit
 ```
 
 ### Secure user-supplied keys
 
-Users add their own keys in **Privacy & Preferences → Keys & Hosts**: Context7,
-Semantic Scholar, CORE, OpenAlex, GitHub, Exa, Firecrawl, Tavily, Parallel,
-Keenable and TinyFish, plus a trusted self-hosted OpenDeepWiki endpoint. OpenAlex
-links to its free-key settings page. Pharol does not register accounts or request
-verification emails on their behalf. Empty fields preserve saved keys; individual
-removal, replacement and removal of all keys are available. When a provider is used by
-search, news or reader mode, the requesting user's key takes precedence over
-operator defaults. If neither is configured, the provider uses keyless mode where
-available. Saved keys are never returned to the UI. Old plaintext
-`pharol_user_provider_config` localStorage entries are deleted on app startup;
-users must re-enter them.
+Users add their own keys in **Settings → Keys & Quotas** (`PROVIDER_MANIFEST`-driven fields across Context7, Semantic Scholar, CORE, OpenAlex, GitHub, Exa, Firecrawl, Tavily, Parallel, Keenable, TinyFish, You.com, Marginalia, and Jina, plus a trusted self-hosted OpenDeepWiki endpoint). OpenAlex links to its free-key settings page. Pharol does not register accounts or request verification emails on their behalf. Empty fields preserve saved keys; individual removal, replacement, removal of all keys, and a `2,500 B` cookie budget meter are available. When a provider is used by search, news, answer grounding, or reader mode under `keyless-first` (or `keyed-first`), the requesting user's key overflows or takes precedence over operator defaults as configured. Saved keys are never returned to the UI. Old plaintext `pharol_user_provider_config` localStorage entries are deleted on app startup; users must re-enter them.
 
 The administrator configures one server-side encryption secret, shared across
 all replicas, before enabling saves:
@@ -173,23 +227,32 @@ provider's actual key. The deployment operator must be trusted with provider key
 External MCP clients can use explicit `x-pharol-*-key` headers (see
 `lib/user-provider-headers.ts`). They do not inherit another browser's cookies.
 
-### Standalone CLI
+### Standalone CLI & Compact 4-Tool MCP
 
-From a source checkout after `npm ci`, build and install the local npm tarball:
+From a source checkout after `npm ci`, build and install the local npm tarball (published as `@leviant-labs/pharol-cli` under `AGPL-3.0-or-later`):
 
 ```bash
 npm run pack:cli
-npm install -g ./leviant-labs-pharol-cli-0.1.1.tgz
-pharol search --json --engines bing,duckduckgo "public transport in Lisbon"
-pharol read --json https://en.wikipedia.org/wiki/Lisbon
+npm install -g ./leviant-labs-pharol-cli-0.2.0.tgz
+pharol --version
+pharol search --json "!news from:today in:portugal"
+pharol search --json --fusion rrf --no-ai "sqlite wal mode"
+pharol read --format markdown https://en.wikipedia.org/wiki/Lisbon
+pharol paper search --sources fast "retrieval augmented generation"
+pharol keys list
+pharol config show
+pharol config set fusion.method consensus
+pharol mcp   # stdio NDJSON MCP server exposing 4 tools
 ```
 
 The CLI requires Node 20.18.1+ and uses `impit` (keep npm optional dependencies enabled),
-but does not install Next.js or React or need a web server. It reads optional provider
-keys from the environment. `read` uses the same service as the web reading preview
-and may send the URL to third-party extraction providers, so use public URLs only.
-Run `pharol --help` for usage and `npm run test:cli` for subprocess tests. The package
-ships search and reading previews, not a standalone MCP server.
+without installing Next.js or React or needing a running web server.
+
+- **Shared encrypted credential vault:** On local/self-hosted installs (`PHAROL_CREDENTIAL_STORE_MODE=auto|local|cookie-only`), API keys saved via **Settings → Keys & Quotas** or `pharol keys set <provider> [--stdin]` are encrypted with AES-256-GCM in `~/.pharol/credentials.enc` (honoring `PHAROL_DATA_DIR`) and shared across Web UI, CLI, local stdio MCP (`pharol mcp`), and local HTTP `/api/mcp`. Hosted/proxied deployments fail closed to isolated per-browser `HttpOnly` cookies.
+- **4-tool MCP surface (`pharol_search`, `pharol_read`, `pharol_paper`, `pharol_config`):** Exposed identically over both `pharol mcp` (stdio, recommended) and `/api/mcp` (HTTP JSON-RPC). Mutating `pharol_config` actions (`set`, `reset`) are restricted to stdio or verified same-origin loopback HTTP.
+- **AI client plugin & skill bundle:** Ready-to-install bundle in `packages/plugin/` (`plugin.json`, `mcp_config.json`, `skills/pharol/SKILL.md`, `references/operators-and-engines.md`, `rules/AGENTS.md`).
+- **License:** Pharol is distributed under **AGPL-3.0-or-later** (see root [LICENSE](./LICENSE) and [third_party/searxng/NOTICE.md](./third_party/searxng/NOTICE.md)) because it includes a SearXNG-derived DuckDuckGo adapter.
+- Run `npm run test:cli` for subprocess tests and `npm run smoke:cli` to pack, install, and smoke-test the tarball (including `impit` and the stdio MCP handshake).
 
 ### Calling the engine from Node
 
@@ -241,24 +304,15 @@ tool schema.
 
 ## Known limitations
 
-- **HTML SERPs remain subject to upstream blocking.** Native adapters now use
-  SearXNG-derived Google request parameters and selectors, Bing HTML instead of
-  RSS, and DuckDuckGo form POSTs with cached VQD pagination tokens. CAPTCHA
-  pages and HTTP 403/429 responses are reported as cooldowns rather than empty
-  successes. This is a pinned adaptation, not an automatically updated copy.
-  Google and Bing now use Chrome 142 TLS/HTTP impersonation and DDG uses
-  Firefox 144 through an in-process native `impit` client. User-Agent headers
-  match their selected fingerprint. Certificate verification stays enabled;
-  connections are pooled but cookies are not stored across requests. This
-  does not execute JavaScript or solve CAPTCHAs. Controlled live checks with
-  the same query and egress returned Bing/DDG results with both transports;
-  Google returned HTTP 403 with both. See `third_party/searxng/NOTICE.md`.
-- **Bing Web has no paging or time filter** in the referenced SearXNG adapter;
-  Pharol skips it for later pages and time-filtered requests rather than
-  returning repeated or unfiltered results. Google uses `start`/`tbs`; DDG
-  uses time filters and a query-scoped pagination token. Tokens are stored only
-  in bounded process memory for up to one hour. A direct page-2 request first
-  fetches page 1 when its token is absent.
+- **HTML SERPs remain subject to upstream blocking.** DuckDuckGo HTML search
+  now runs via SearXNG-derived POST/GET form requests with Firefox 144 TLS/HTTP
+  impersonation through an in-process native `impit` client (`lib/providers/web/duckduckgo.ts`),
+  using cached `vqd` pagination tokens; Google and Bing HTML scrapers have been
+  removed. Anomaly/challenge pages and HTTP `429`/`403` responses are recorded
+  as cooldowns rather than empty successes. Certificate verification stays
+  enabled; connections are pooled without cookie persistence across sessions,
+  and this transport does not execute JavaScript or solve CAPTCHAs. See
+  `third_party/searxng/NOTICE.md`.
 - **Hosts requiring an outbound proxy** should configure their runtime's proxy
   transport. With Node 24, `NODE_USE_ENV_PROXY=1 npm run dev` enables the
   standard `HTTP_PROXY`/`HTTPS_PROXY` environment variables for native fetch.
@@ -267,9 +321,10 @@ tool schema.
 - **Ordinary-fetch comparison:** set `PHAROL_WEB_TRANSPORT=fetch` before starting
   the app to disable impersonation explicitly. The default is `impersonate`.
   There is no silent fallback when the native client fails. The browser
-  transport currently serves Google/Bing/DDG; other adapters and reader mode
-  keep their existing transport. Next.js standalone output includes the native
-  dependency; it requires a Node server, not an Edge runtime.
+  transport currently serves DuckDuckGo and regional wire RSS fetches; other
+  adapters and reader mode keep their existing transport. Next.js standalone
+  output includes the native dependency; it requires a Node server, not an Edge
+  runtime.
 - **Pagination is partial.** Exa, Parallel, Tavily, Firecrawl and Keenable emit
   nothing past page 1, as does the science concept-overview task, so later pages
   are thinner than the first.

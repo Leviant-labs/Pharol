@@ -10,5 +10,5 @@
     "noEmitOnError": true,
     "skipLibCheck": true
   },
-  "files": ["source/lib/cli.ts"]
+  "include": ["source/lib/**/*.ts"]
 }

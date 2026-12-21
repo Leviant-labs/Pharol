@@ -4,7 +4,7 @@ export interface McpToolDefinition {
   description: string;
   inputSchema: {
     type: 'object';
-    properties: Record<string, any>;
+    properties: Record<string, unknown>;
     required?: string[];
   };
   annotations?: {
@@ -17,159 +17,252 @@ export interface McpToolDefinition {
 
 export const SEARX_MCP_SERVER_INFO = {
   name: 'pharol-mcp',
-  version: '1.0.0',
+  version: '2.0.0',
+};
+
+export const LEGACY_MCP_TOOL_MIGRATION: Record<string, string> = {
+  web_search: 'Use pharol_search (default category "all", mode "search").',
+  news_search: 'Use pharol_search with category="news" (or query prefix "!news").',
+  academic_search: 'Use pharol_search with category="science" (or query prefix "!paper").',
+  read_webpage: 'Use pharol_read with url and optional format ("markdown"|"text"|"json").',
+  suggest_queries: 'Use pharol_search with mode="suggest".',
+  get_weather: 'Use pharol_search with mode="weather" and query="<city>".',
+  search_papers: 'Use pharol_paper with action="search".',
+  get_paper: 'Use pharol_paper with action="get".',
+  get_paper_fulltext: 'Use pharol_paper with action="fulltext".',
+  get_citing_papers: 'Use pharol_paper with action="citing".',
+  get_referenced_papers: 'Use pharol_paper with action="referenced".',
+  openalex_status: 'Use pharol_paper with action="status".',
 };
 
 export const SEARX_MCP_TOOLS: McpToolDefinition[] = [
   {
-    name: 'web_search',
-    title: 'Web & Code Metasearch',
+    name: 'pharol_search',
+    title: 'Pharol Search (Web, News, Code, Science, Media & Instant)',
     description:
-      'Run privacy-focused metasearch across DuckDuckGo, Bing, Wikipedia/Wikidata, Marginalia, Exa MCP, Exa Code, Context7, GitMCP, DeepWiki, MDN, npm, Crates.io, PyPI, Parallel MCP, Tavily, Firecrawl, FreeSerp, Keenable, TinyFish, GitHub, Stack Overflow, and Hacker News. Supports !bangs (!gh, !docs, !deepwiki, !pkg, !so, !arxiv, !paper, !dataset, !news, !wiki) and operators (site:, filetype:, intitle:, "exact", -exclude).',
+      'Unified privacy-focused metasearch mirroring the Pharol CLI. Supports inline !bangs (!news, !gh, !docs, !deepwiki, !pkg, !so, !hn, !paper, !arxiv, !dataset, !img, !vid, !wiki) and inline modifiers (from:today|week|month|year|all, in:portugal|us|uk|..., access:free|open-wire|all, topic:top|technology|science|business, site:, filetype:, intitle:, "exact", -exclude). Set mode="suggest" for autocomplete or mode="weather" for forecasts.',
     inputSchema: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'Search query string (supports !bangs and site:/filetype: operators).' },
+        query: {
+          type: 'string',
+          description:
+            'Search query (or city name for mode="weather"). May be omitted when browsing news headlines (category="news").',
+        },
+        mode: {
+          type: 'string',
+          enum: ['search', 'suggest', 'weather'],
+          description: 'Execution mode (default: "search").',
+        },
         category: {
           type: 'string',
-          enum: ['all', 'code', 'science', 'news', 'images', 'videos'],
-          description: 'Search vertical category (default: all).',
+          enum: ['all', 'news', 'code', 'science', 'images', 'videos'],
+          description: 'Search vertical category (default: "all").',
+        },
+        region: {
+          type: 'string',
+          enum: ['auto', 'global', 'pt-PT', 'pt-BR', 'en-US', 'en-GB', 'es-ES', 'fr-FR', 'de-DE'],
+          description: 'Country/language targeting (default: "auto"; inline in:<region> overrides).',
         },
         timeRange: {
           type: 'string',
           enum: ['all', 'day', 'week', 'month', 'year'],
-          description: 'Optional freshness window.',
+          description: 'Freshness window (default: "all"; inline from:<window> overrides).',
         },
         engines: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Optional list of engine IDs to query (e.g. ["exa", "tavily", "duckduckgo"]).',
+          description: 'Optional list of engine or wire IDs (e.g. ["duckduckgo", "marginalia"]).',
         },
-        page: { type: 'integer', minimum: 1, maximum: 5, description: 'Page number (default: 1).' },
-        region: {
+        page: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 10,
+          description: 'Result page from 1 to 10 (default: 1).',
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 25,
+          description: 'Maximum results to return (default: 15, max: 25).',
+        },
+        fusion: {
           type: 'string',
-          enum: ['auto', 'global', 'pt-PT', 'pt-BR', 'en-US', 'en-GB', 'es-ES', 'fr-FR', 'de-DE'],
-          description: 'Optional country/language targeting (default: auto).',
+          enum: ['rrf', 'consensus', 'weighted', 'recency'],
+          description: 'Result fusion algorithm override.',
         },
-      },
-      required: ['query'],
-    },
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-  },
-  {
-    name: 'news_search',
-    title: 'Direct Open-Access News Search',
-    description:
-      'Fetch breaking news or search direct publisher headlines from BBC, NPR, The Guardian, Ars Technica, RTP, Observador, ECO, Notícias ao Minuto, Público, Firecrawl News, Tavily News, TinyFish News, DuckDuckGo News, Bing News, and Hacker News with open-access / free-wire filtering.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'Optional topic or keyword search query.' },
+        strategy: {
+          type: 'string',
+          enum: ['keyless-first', 'keyed-first', 'keyless-only', 'keyed-only'],
+          description: 'Provider tier resolution strategy override for the category AI pool.',
+        },
+        tier1: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional Tier 1 AI provider IDs for the category AI pool.',
+        },
+        noAi: {
+          type: 'boolean',
+          description: 'When true, disables AI search pools for this invocation (zero-AI mode).',
+        },
+        profile: {
+          type: 'string',
+          enum: ['balanced', 'zero-ai', 'max-recall'],
+          description: 'Named search profile preset overlay.',
+        },
         topic: {
           type: 'string',
           enum: ['TOP', 'TECHNOLOGY', 'SCIENCE', 'BUSINESS'],
-          description: 'News wire category when browsing headlines (default: TOP).',
+          description: 'News headline topic when category="news" (inline topic: overrides).',
         },
         access: {
           type: 'string',
           enum: ['free', 'open-wire', 'all'],
-          description: 'Source access filter: free (hides known subscription gates), open-wire (public wires only), or all.',
+          description: 'News source access filter (inline access: overrides).',
         },
-        region: {
+      },
+    },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+  },
+  {
+    name: 'pharol_read',
+    title: 'Pharol Webpage & Document Reader',
+    description:
+      'Extract clean readable content from a public HTTP(S) URL (articles, Wikipedia, arXiv, GitHub, DeepWiki, Google News links) using direct extraction and keyless-first fallbacks. Rejects non-public/private/loopback URLs and embedded credentials.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: {
           type: 'string',
-          enum: ['auto', 'global', 'pt-PT', 'pt-BR', 'en-US', 'en-GB', 'es-ES', 'fr-FR', 'de-DE'],
-          description: 'Optional regional news targeting (e.g. "pt-PT" for Portugal news wires, default: auto).',
+          description: 'Public HTTP(S) URL to extract (no embedded credentials or private/loopback hosts).',
         },
-      },
-    },
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-  },
-  {
-    name: 'academic_search',
-    title: 'Academic & Paper Metasearch',
-    description:
-      'Search scholarly preprints, datasets, and peer-reviewed publications across OpenAlex, Semantic Scholar, OpenAIRE Graph, Europe PMC, PubMed, INSPIRE-HEP, HAL Open Archive, CrossRef, DataCite, and arXiv, with Wikipedia/OpenAlex concept overviews kept strictly separate from paper ranking.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'Academic paper, author, or scientific topic query.' },
-        page: { type: 'integer', minimum: 1, maximum: 5, description: 'Page number (default: 1).' },
-      },
-      required: ['query'],
-    },
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-  },
-  {
-    name: 'read_webpage',
-    title: 'Reader Mode Webpage Extractor',
-    description:
-      'Extract clean article text, structured headings, code blocks, and metadata from any open-access URL using Wikipedia/arXiv/DeepWiki/GitHub APIs, Readability HTML parsing, and Jina/Firecrawl/Keenable markdown fallbacks. Respects subscription gates transparently.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        url: { type: 'string', description: 'Target HTTP(S) webpage, Wikipedia article, DeepWiki repo, arXiv paper, or GitHub repo URL.' },
+        format: {
+          type: 'string',
+          enum: ['markdown', 'text', 'json'],
+          description: 'Output format: "markdown" (default), "text", or structured "json".',
+        },
       },
       required: ['url'],
     },
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
   },
   {
-    name: 'suggest_queries',
-    title: 'Autocomplete Query Suggestions',
-    description: 'Return live keyless search query autocomplete suggestions for a partial query.',
+    name: 'pharol_paper',
+    title: 'Pharol Academic Paper & Citation Graph',
+    description:
+      'Scholarly paper search and OpenAlex citation-graph workflows. Use action="search" for keywords, "get" for DOI/OpenAlex metadata & OA links, "fulltext" for PMC/arXiv HTML text, "citing"/"referenced" for one-hop citation graphs, and "status" for OpenAlex usage metrics.',
     inputSchema: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'Partial query string (minimum 2 characters).' },
+        action: {
+          type: 'string',
+          enum: ['search', 'get', 'fulltext', 'citing', 'referenced', 'status'],
+          description: 'Paper operation to perform.',
+        },
+        query: {
+          type: 'string',
+          description: 'Keyword query (required for action="search").',
+        },
+        identifier: {
+          type: 'string',
+          description: 'Exact DOI or OpenAlex work ID/URL (required for get, fulltext, citing, referenced).',
+        },
+        sources: {
+          oneOf: [
+            { type: 'string', enum: ['fast', 'fastest', 'all'] },
+            {
+              type: 'array',
+              minItems: 1,
+              items: {
+                type: 'string',
+                enum: [
+                  'openalex',
+                  'crossref',
+                  'arxiv',
+                  'pubmed',
+                  'europepmc',
+                  'semanticscholar',
+                  'openaire',
+                  'hal',
+                  'datacite',
+                  'inspire',
+                  'core',
+                ],
+              },
+            },
+          ],
+          description: 'Optional source preset or explicit adapter list for action="search".',
+        },
+        page: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 5,
+          description: 'Page number for action="search" (default: 1).',
+        },
+        maxResults: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 100,
+          description: 'Maximum papers to return (default: 10).',
+        },
+        maxPages: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 5,
+          description: 'Maximum OpenAlex pagination hops for citing/referenced (default: 3).',
+        },
       },
-      required: ['query'],
+      required: ['action'],
     },
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
   },
   {
-    name: 'get_weather',
-    title: 'City Weather Forecast',
-    description: 'Retrieve current conditions and a 5-day forecast for any city via Open-Meteo.',
+    name: 'pharol_config',
+    title: 'Pharol Profile & Status',
+    description:
+      'Inspect or update the shared Pharol search profile (~/.pharol/config.json) and view redacted provider/cooldown readiness. Mutating actions ("set", "reset") are allowed only over local stdio (pharol mcp) or verified same-origin loopback HTTP. Raw API keys are never accepted or returned; manage keys via `pharol keys` or Settings UI.',
     inputSchema: {
       type: 'object',
       properties: {
-        city: { type: 'string', description: 'City name (e.g. "London", "Tokyo", "San Francisco").' },
+        action: {
+          type: 'string',
+          enum: ['show', 'set', 'reset', 'keys_status', 'capabilities'],
+          description: 'Configuration or status action.',
+        },
+        path: {
+          type: 'string',
+          description: 'Dot-delimited profile path (required for action="set", e.g. "fusion.method").',
+        },
+        value: {
+          type: 'string',
+          description: 'New field value (required for action="set", e.g. "consensus").',
+        },
       },
-      required: ['city'],
+      required: ['action'],
     },
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
   },
 ];
-
-const identifier = { type: 'string', description: 'Exact DOI or OpenAlex work ID/URL. Titles are not accepted.' };
-const paperAnnotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
-SEARX_MCP_TOOLS.push(
-  {
-    name: 'search_papers', title: 'Paper Search',
-    description: 'Search and deduplicate scholarly papers through in-process academic adapters. Fast searches OpenAlex, Crossref, arXiv, PubMed and Europe PMC; fastest uses OpenAlex/Crossref. Includes source failure status. Uses your saved API keys.',
-    inputSchema: { type: 'object', properties: {
-      query: { type: 'string', minLength: 1, maxLength: 1000 },
-      sources: { oneOf: [{ type: 'string', enum: ['fast', 'fastest', 'all'] }, { type: 'array', minItems: 1, items: { type: 'string', enum: ['openalex', 'crossref', 'arxiv', 'pubmed', 'europepmc', 'semanticscholar', 'openaire', 'hal', 'datacite', 'inspire', 'core'] } }] },
-      max_results: { type: 'integer', minimum: 1, maximum: 50, default: 10 },
-      page: { type: 'integer', minimum: 1, maximum: 5, default: 1 },
-    }, required: ['query'] }, annotations: paperAnnotations,
-  },
-  ...[
-    ['get_paper', 'Paper Metadata & Open Access', 'Resolve a DOI/OpenAlex ID to metadata, references and separately identified open-access landing pages and PDF URLs.'],
-    ['get_paper_fulltext', 'Open Repository Paper Text', 'Retrieve open-access full text from indexed PMC or modern arXiv HTML locations, bounded to 4 MB and 50,000 output characters. Reports unavailable text explicitly and preserves indexed OA links.'],
-  ].map(([name, title, description]): McpToolDefinition => ({ name, title, description,
-    inputSchema: { type: 'object', properties: { identifier }, required: ['identifier'] }, annotations: paperAnnotations })),
-  ...[
-    ['get_citing_papers', 'Citing Papers', 'List papers citing a DOI/OpenAlex work, ordered by citation count. One graph hop, bounded pages and explicit truncation.'],
-    ['get_referenced_papers', 'Referenced Papers', 'List papers referenced by a DOI/OpenAlex work, ordered by citation count. One graph hop, bounded pages and explicit truncation.'],
-  ].map(([name, title, description]): McpToolDefinition => ({ name, title, description,
-    inputSchema: { type: 'object', properties: { identifier,
-      max_results: { type: 'integer', minimum: 1, maximum: 100, default: 10 },
-      max_pages: { type: 'integer', minimum: 1, maximum: 5, default: 3 },
-    }, required: ['identifier'] }, annotations: paperAnnotations })),
-  { name: 'openalex_status', title: 'OpenAlex Usage Status', description: 'Show OpenAlex quota and whether a key is configured, without revealing credentials.',
-    inputSchema: { type: 'object', properties: {} }, annotations: paperAnnotations },
-);
 
 export function buildJsonRpcSuccess(id: string | number | null, result: unknown) {
   return {

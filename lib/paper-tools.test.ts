@@ -111,7 +111,7 @@ test('MCP paper tools use only the requesting browser credentials and never echo
   for (const key of ['private-alice', 'private-bob']) {
     const request = new NextRequest('https://pharol.example/api/mcp', {
       method: 'POST', headers: { Origin: 'https://pharol.example', Cookie: `${PROVIDER_COOKIE}=${sealProviders({ openAlexApiKey: key })}` },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_paper', arguments: { identifier: 'W700' } } }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'pharol_paper', arguments: { action: 'get', identifier: 'W700' } } }),
     });
     const response = await mcpPOST(request);
     assert.equal(response.status, 200); assert.ok(!(await response.text()).includes(key));

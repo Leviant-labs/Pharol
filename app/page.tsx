@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Navbar } from '@/components/Navbar';
+import { OpticalVoidCanvas, OpticalTopMask } from '@/components/OpticalVoidCanvas';
 import { LandingHero } from '@/components/LandingHero';
 import { RegularSearchPage } from '@/components/RegularSearchPage';
 import { NewsPageView } from '@/components/NewsPageView';
@@ -9,10 +10,12 @@ import { ImagesPageView } from '@/components/ImagesPageView';
 import { VideosPageView } from '@/components/VideosPageView';
 import { CodePageView } from '@/components/CodePageView';
 import { AcademiaPageView } from '@/components/AcademiaPageView';
-import { PrivacyModal } from '@/components/PrivacyModal';
+import { PrivacyModal, type ModalTab } from '@/components/PrivacyModal';
 import { parseSearchSyntax } from '@/lib/search-engine';
+import { DEFAULT_SEARCH_PROFILE } from '@/lib/search/profile-schema';
 import {
   SearchCategory,
+  SearchProfile,
   SearchResponse,
   SearchResult,
   LocalHistoryItem,
@@ -37,17 +40,21 @@ import {
   setStoredTheme,
   getStoredColorTheme,
   setStoredColorTheme,
-  DEFAULT_ACTIVE_ENGINES,
-  getStoredActiveEngines,
-  setStoredActiveEngines,
   getStoredTimeRange,
   setStoredTimeRange,
   getStoredNewsAccessFilter,
   setStoredNewsAccessFilter,
   getStoredRegion,
   setStoredRegion,
+  purgeLegacyEngineStorage,
   purgeLegacyProviderKeys,
 } from '@/lib/local-storage';
+
+function buildEnginesQueryParam(cat: SearchCategory, override: string[] | null): string {
+  return override !== null && (cat === 'all' || cat === 'code' || cat === 'science')
+    ? `&engines=${encodeURIComponent(override.join(','))}`
+    : '';
+}
 
 export default function HomePage() {
   const [query, setQuery] = useState('');
@@ -73,11 +80,13 @@ export default function HomePage() {
   const searchReqIdRef = useRef(0);
   const initializedRef = useRef(false);
 
-  // Advanced search options (persisted locally)
+  // Search profile (persisted in ~/.pharol/config.json via /api/config) + ephemeral per-query engine overrides
   const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
-  const [activeEngines, setActiveEngines] = useState<string[]>(DEFAULT_ACTIVE_ENGINES);
+  const [searchProfile, setSearchProfile] = useState<SearchProfile>(DEFAULT_SEARCH_PROFILE);
+  const [ephemeralEngines, setEphemeralEngines] = useState<string[] | null>(null);
   const [timeRange, setTimeRange] = useState<TimeRange>('all');
   const [region, setRegion] = useState<SearchRegion>('auto');
+  const [activeNewsRegion, setActiveNewsRegion] = useState<SearchRegion | undefined>(undefined);
   const [newsAccessFilter, setNewsAccessFilter] = useState<NewsAccessFilter>('free');
 
   // Theme & Appearance
@@ -88,8 +97,14 @@ export default function HomePage() {
   const [history, setHistory] = useState<LocalHistoryItem[]>([]);
   const [bookmarks, setBookmarks] = useState<SavedBookmark[]>([]);
   const [providerKeyStatus, setProviderKeyStatus] = useState<ProviderKeyStatus>({});
+  const [providerCookieBytes, setProviderCookieBytes] = useState<{ usedBytes: number; maxBytes: number }>({
+    usedBytes: 0,
+    maxBytes: 2500,
+  });
   const [isPrivacyModalOpen, setIsPrivacyModalOpen] = useState(false);
-  const [modalInitialTab, setModalInitialTab] = useState<'privacy' | 'keys' | 'mcp'>('privacy');
+  const [modalInitialTab, setModalInitialTab] = useState<ModalTab>('privacy');
+
+  const currentDefaultEngines = searchProfile.categories[category].activeEngines;
 
   const handleToggleTheme = () => {
     const next = theme === 'dark' ? 'light' : 'dark';
@@ -102,17 +117,20 @@ export default function HomePage() {
     setStoredColorTheme(newColor);
   };
 
-  const handleToggleEngine = (eng: string) => {
-    setActiveEngines((prev) => {
-      const next = prev.includes(eng) ? prev.filter((e) => e !== eng) : [...prev, eng];
-      setStoredActiveEngines(next);
-      return next;
+  const handleToggleEphemeralEngine = (eng: string) => {
+    setEphemeralEngines((prev) => {
+      const base = prev ?? currentDefaultEngines;
+      return base.includes(eng) ? base.filter((e) => e !== eng) : [...base, eng];
     });
   };
 
-  const handleProviderKeysUpdated = useCallback((next: ProviderKeyStatus) => {
-    setProviderKeyStatus(next);
-  }, []);
+  const handleProviderKeysUpdated = useCallback(
+    (next: ProviderKeyStatus, meta?: { usedBytes: number; maxBytes: number }) => {
+      setProviderKeyStatus(next);
+      if (meta) setProviderCookieBytes(meta);
+    },
+    []
+  );
 
   const fetchUnifiedAnswer = useCallback(
     async (searchData: SearchResponse, preserveExisting = false) => {
@@ -154,7 +172,7 @@ export default function HomePage() {
       searchQuery: string,
       searchCategory?: SearchCategory,
       overrideTimeRange?: TimeRange,
-      overrideEngines?: string[],
+      overrideEngines?: string[] | null,
       overrideRegion?: SearchRegion
     ) => {
       const trimmed = searchQuery.trim();
@@ -173,7 +191,7 @@ export default function HomePage() {
         ? parsed.bang.category
         : searchCategory ?? category;
       const effectiveTimeRange = overrideTimeRange ?? timeRange;
-      const effectiveEngines = overrideEngines ?? activeEngines;
+      const effectiveEngines = overrideEngines !== undefined ? overrideEngines : ephemeralEngines;
       const effectiveRegion = overrideRegion ?? region;
       const browserLang = typeof navigator !== 'undefined' ? navigator.language || '' : '';
       const regionParams = `&region=${encodeURIComponent(effectiveRegion)}&lang=${encodeURIComponent(browserLang)}`;
@@ -199,16 +217,35 @@ export default function HomePage() {
 
       try {
         if (effectiveCategory === 'news') {
-          const newsQuery = parsed.cleanQuery || trimmed;
-          const endpoint =
-            parsed.bang && !parsed.cleanQuery
-              ? `/api/news?topic=TOP${regionParams}`
-              : `/api/news?q=${encodeURIComponent(newsQuery)}${regionParams}`;
+          const newsParams = new URLSearchParams();
+          const hasNewsInline = Boolean(
+            parsed.bang ||
+              parsed.timeRange ||
+              parsed.regionOverride ||
+              parsed.newsAccess ||
+              parsed.newsTopic
+          );
+          if (parsed.cleanQuery || !hasNewsInline) {
+            newsParams.set('q', parsed.cleanQuery || trimmed);
+          }
+          newsParams.set('topic', parsed.newsTopic || 'TOP');
+          if (parsed.newsAccess) {
+            newsParams.set('access', parsed.newsAccess);
+          }
+          const newsRegion = parsed.regionOverride || effectiveRegion;
+          newsParams.set('region', newsRegion);
+          const newsTimeRange = parsed.timeRange || effectiveTimeRange;
+          if (newsTimeRange && newsTimeRange !== 'all') {
+            newsParams.set('timeRange', newsTimeRange);
+          }
+          newsParams.set('lang', browserLang);
+          const endpoint = `/api/news?${newsParams.toString()}`;
           const res = await fetch(endpoint, { signal: controller.signal });
           if (res.ok && reqId === searchReqIdRef.current) {
             const data = await res.json();
             const items: SearchResult[] = data.items || [];
             setNewsResults(items);
+            setActiveNewsRegion(data.region || undefined);
             saveLocalHistoryItem(trimmed, 'news', items.length);
             setHistory(getLocalHistory());
           }
@@ -218,10 +255,7 @@ export default function HomePage() {
           return;
         }
 
-        const enginesQuery =
-          effectiveCategory === 'all' || effectiveCategory === 'code' || effectiveCategory === 'science'
-            ? `&engines=${encodeURIComponent(effectiveEngines.join(','))}`
-            : '';
+        const enginesQuery = buildEnginesQueryParam(effectiveCategory, effectiveEngines);
 
         const streamUrl = `/api/search/stream?q=${encodeURIComponent(
           trimmed
@@ -274,7 +308,17 @@ export default function HomePage() {
                   (effectiveCategory === 'all' || effectiveCategory === 'science') &&
                   batchResp.results.length >= 6 &&
                   batchResp.enginesUsed.some((e) =>
-                    ['wikipedia', 'duckduckgo', 'exa', 'parallel', 'openalex', 'semanticscholar'].includes(e)
+                    [
+                      'wikipedia',
+                      'duckduckgo',
+                      'keenable',
+                      'tavily',
+                      'you',
+                      'exa',
+                      'parallel',
+                      'openalex',
+                      'semanticscholar',
+                    ].includes(e)
                   ) &&
                   !(
                     batchResp.instantAnswer?.kind &&
@@ -331,10 +375,7 @@ export default function HomePage() {
         // Fallback to standard JSON search endpoint if streaming fails
         if (reqId === searchReqIdRef.current && effectiveCategory !== 'news') {
           try {
-            const enginesQuery =
-              effectiveCategory === 'all' || effectiveCategory === 'code' || effectiveCategory === 'science'
-                ? `&engines=${encodeURIComponent(effectiveEngines.join(','))}`
-                : '';
+            const enginesQuery = buildEnginesQueryParam(effectiveCategory, effectiveEngines);
             const browserLangFallback =
               typeof navigator !== 'undefined' ? navigator.language || '' : '';
             const fallbackRes = await fetch(
@@ -369,7 +410,7 @@ export default function HomePage() {
         }
       }
     },
-    [category, timeRange, activeEngines, region, fetchUnifiedAnswer]
+    [category, timeRange, ephemeralEngines, region, fetchUnifiedAnswer]
   );
 
   const handleLoadMore = useCallback(async () => {
@@ -378,10 +419,7 @@ export default function HomePage() {
     setLoadingMore(true);
 
     try {
-      const enginesQuery =
-        category === 'all' || category === 'code' || category === 'science'
-          ? `&engines=${encodeURIComponent(activeEngines.join(','))}`
-          : '';
+      const enginesQuery = buildEnginesQueryParam(category, ephemeralEngines);
       const browserLang = typeof navigator !== 'undefined' ? navigator.language || '' : '';
       const res = await fetch(
         `/api/search?q=${encodeURIComponent(
@@ -421,14 +459,47 @@ export default function HomePage() {
     } finally {
       setLoadingMore(false);
     }
-  }, [activeQuery, category, currentPage, hasMore, loadingMore, activeEngines, timeRange, region]);
+  }, [activeQuery, category, currentPage, hasMore, loadingMore, ephemeralEngines, timeRange, region]);
 
   const handleChangeTimeRange = (newRange: TimeRange) => {
     setTimeRange(newRange);
     setStoredTimeRange(newRange);
     const targetQ = query.trim() || activeQuery;
     if (isSearching && targetQ && category !== 'news') {
-      executeSearch(targetQ, category, newRange, activeEngines, region);
+      executeSearch(targetQ, category, newRange, ephemeralEngines, region);
+    }
+  };
+
+  const handleResetEphemeralEngines = () => {
+    setEphemeralEngines(null);
+    const targetQ = query.trim() || activeQuery;
+    if (isSearching && targetQ && category !== 'news') {
+      executeSearch(targetQ, category, timeRange, null, region);
+    }
+  };
+
+  const handleSaveEnginesAsDefault = async (enginesToSave: string[]) => {
+    const updatedProfile: SearchProfile = {
+      ...searchProfile,
+      categories: {
+        ...searchProfile.categories,
+        [category]: {
+          ...searchProfile.categories[category],
+          activeEngines: enginesToSave,
+        },
+      },
+    };
+    const res = await fetch('/api/config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile: updatedProfile }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.profile) {
+        setSearchProfile(data.profile);
+      }
+      setEphemeralEngines(null);
     }
   };
 
@@ -444,10 +515,11 @@ export default function HomePage() {
           .then((res) => res.json())
           .then((data) => {
             setNewsResults(data.items || []);
+            setActiveNewsRegion(data.region || undefined);
           })
           .finally(() => setLoading(false));
       } else if (targetQ) {
-        executeSearch(targetQ, category, timeRange, activeEngines, newRegion);
+        executeSearch(targetQ, category, timeRange, ephemeralEngines, newRegion);
       }
     }
   };
@@ -473,16 +545,29 @@ export default function HomePage() {
       setHistory(getLocalHistory());
       setBookmarks(getSavedBookmarks());
 
-      const storedEngines = getStoredActiveEngines();
       const storedRange = getStoredTimeRange();
       const storedRegion = getStoredRegion();
       const storedNewsAccess = getStoredNewsAccessFilter();
-      setActiveEngines(storedEngines);
       setTimeRange(storedRange);
       setRegion(storedRegion);
       setNewsAccessFilter(storedNewsAccess);
       purgeLegacyProviderKeys();
-      fetch('/api/providers', { cache: 'no-store' }).then((r) => r.json()).then((data) => setProviderKeyStatus(data.configured || {})).catch(() => {});
+      purgeLegacyEngineStorage();
+      fetch('/api/config', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data?.profile) setSearchProfile(data.profile);
+        })
+        .catch(() => {});
+      fetch('/api/providers', { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((data) => {
+          setProviderKeyStatus(data.configured || {});
+          if (typeof data.usedBytes === 'number' && typeof data.maxBytes === 'number') {
+            setProviderCookieBytes({ usedBytes: data.usedBytes, maxBytes: data.maxBytes });
+          }
+        })
+        .catch(() => {});
 
       const params = new URLSearchParams(window.location.search);
       const urlQ = params.get('q');
@@ -492,7 +577,7 @@ export default function HomePage() {
         setQuery(urlQ);
         if (urlCat) setCategory(urlCat);
         setIsSearching(true);
-        executeSearchRef.current(urlQ, urlCat || 'all', storedRange, storedEngines, storedRegion);
+        executeSearchRef.current(urlQ, urlCat || 'all', storedRange, null, storedRegion);
       }
     });
 
@@ -525,6 +610,7 @@ export default function HomePage() {
 
   const handleSelectCategory = (newCat: SearchCategory) => {
     setCategory(newCat);
+    setEphemeralEngines(null);
     if (activeQuery) {
       // Strip any active !bang so switching tabs manually is never overridden
       const stripped = activeQuery
@@ -533,7 +619,7 @@ export default function HomePage() {
         .trim();
       const nextQ = stripped || activeQuery;
       setQuery(nextQ);
-      executeSearch(nextQ, newCat);
+      executeSearch(nextQ, newCat, timeRange, null, region);
     } else if (newCat === 'news') {
       const browserLang = typeof navigator !== 'undefined' ? navigator.language || '' : '';
       setIsSearching(true);
@@ -542,6 +628,7 @@ export default function HomePage() {
         .then((res) => res.json())
         .then((data) => {
           setNewsResults(data.items || []);
+          setActiveNewsRegion(data.region || undefined);
         })
         .finally(() => setLoading(false));
     }
@@ -552,8 +639,11 @@ export default function HomePage() {
       streamAbortRef.current.abort();
     }
     setIsSearching(false);
+    setCategory('all');
+    setEphemeralEngines(null);
     setSearchResponse(null);
     setNewsResults([]);
+    setActiveNewsRegion(undefined);
     setUnifiedAnswer(null);
     setFollowUpTurns([]);
     setFollowUpLoading(false);
@@ -680,6 +770,7 @@ export default function HomePage() {
             setNewsAccessFilter(next);
             setStoredNewsAccessFilter(next);
           }}
+          activeRegion={activeNewsRegion ?? searchProfile.news.region}
           isBookmarked={(url) => isUrlBookmarked(url)}
           onToggleBookmark={handleBookmarkToggle}
         />
@@ -734,8 +825,11 @@ export default function HomePage() {
         isAdvancedOpen={isAdvancedOpen}
         onToggleAdvanced={() => setIsAdvancedOpen(!isAdvancedOpen)}
         onCloseAdvanced={() => setIsAdvancedOpen(false)}
-        activeEngines={activeEngines}
-        onToggleEngine={handleToggleEngine}
+        defaultEngines={currentDefaultEngines}
+        ephemeralEngines={ephemeralEngines}
+        onToggleEphemeralEngine={handleToggleEphemeralEngine}
+        onResetEphemeralEngines={handleResetEphemeralEngines}
+        onSaveEnginesAsDefault={handleSaveEnginesAsDefault}
         timeRange={timeRange}
         onChangeTimeRange={handleChangeTimeRange}
         hasMore={hasMore}
@@ -749,8 +843,11 @@ export default function HomePage() {
 
   return (
     <div
-      className={`min-h-screen flex flex-col transition-colors duration-150 ${getColorThemeContainerClass()}`}
+      className={`relative min-h-screen flex flex-col transition-colors duration-150 ${getColorThemeContainerClass()}`}
     >
+      <OpticalVoidCanvas active={loading || answerLoading} category={category} />
+      <OpticalTopMask active={loading || answerLoading} category={category} />
+
       <Navbar
         currentCategory={category}
         onSelectCategory={handleSelectCategory}
@@ -766,82 +863,90 @@ export default function HomePage() {
         isSearchActive={isSearching}
       />
 
-      <div className="flex-1">
-        {!isSearching ? (
-          <LandingHero
-            query={query}
-            onUpdateQuery={setQuery}
-            onSearch={(q, cat) => {
-              if (cat) setCategory(cat);
-              executeSearch(q, cat || category);
-            }}
-            category={category}
-            region={region}
-            onSelectCategory={handleSelectCategory}
-            history={history}
-            bookmarks={bookmarks}
-            onRemoveHistory={(id) => {
-              removeLocalHistoryItem(id);
-              setHistory(getLocalHistory());
-            }}
-            onClearHistory={() => {
-              clearAllLocalHistory();
-              setHistory([]);
-            }}
-            isBookmarked={(url) => isUrlBookmarked(url)}
-            onToggleBookmark={handleBookmarkToggle}
-          />
-        ) : (
-          renderSearchResults()
-        )}
-      </div>
-
-      <PrivacyModal
-        isOpen={isPrivacyModalOpen}
-        onClose={() => setIsPrivacyModalOpen(false)}
-        initialTab={modalInitialTab}
-        historyCount={history.length}
-        bookmarksCount={bookmarks.length}
-        onDataCleared={refreshLocalData}
-        colorTheme={colorTheme}
-        onChangeColorTheme={handleChangeColorTheme}
-        providerKeyStatus={providerKeyStatus}
-        onProviderKeysUpdated={handleProviderKeysUpdated}
-      />
-
-      <footer className="border-t border-neutral-900/10 dark:border-white/15 pharol-glass py-5 text-xs text-neutral-600 dark:text-neutral-300 mt-auto">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-neutral-800 dark:text-neutral-200">Pharol</span>
-            <span aria-hidden="true">·</span>
-            <span>Private Metasearch</span>
-          </div>
-
-          <div className="flex items-center gap-3 text-xs">
-            <span>Local-only history</span>
-            <span aria-hidden="true">·</span>
-            <button
-              onClick={() => {
-                setModalInitialTab('mcp');
-                setIsPrivacyModalOpen(true);
+      <div className="relative flex-1 flex flex-col">
+        <div className="flex-1">
+          {!isSearching ? (
+            <LandingHero
+              query={query}
+              onUpdateQuery={setQuery}
+              onSearch={(q, cat) => {
+                if (cat) setCategory(cat);
+                executeSearch(q, cat || category);
               }}
-              className="hover:underline hover:text-neutral-900 dark:hover:text-white"
-            >
-              MCP &amp; Browser Search
-            </button>
-            <span aria-hidden="true">·</span>
-            <button
-              onClick={() => {
-                setModalInitialTab('privacy');
-                setIsPrivacyModalOpen(true);
+              category={category}
+              region={region}
+              onSelectCategory={handleSelectCategory}
+              history={history}
+              bookmarks={bookmarks}
+              onRemoveHistory={(id) => {
+                removeLocalHistoryItem(id);
+                setHistory(getLocalHistory());
               }}
-              className="hover:underline hover:text-neutral-900 dark:hover:text-white"
-            >
-              Privacy &amp; Preferences
-            </button>
-          </div>
+              onClearHistory={() => {
+                clearAllLocalHistory();
+                setHistory([]);
+              }}
+              isBookmarked={(url) => isUrlBookmarked(url)}
+              onToggleBookmark={handleBookmarkToggle}
+            />
+          ) : (
+            renderSearchResults()
+          )}
         </div>
-      </footer>
+
+        <PrivacyModal
+          isOpen={isPrivacyModalOpen}
+          onClose={() => setIsPrivacyModalOpen(false)}
+          initialTab={modalInitialTab}
+          historyCount={history.length}
+          bookmarksCount={bookmarks.length}
+          onDataCleared={refreshLocalData}
+          colorTheme={colorTheme}
+          onChangeColorTheme={handleChangeColorTheme}
+          providerKeyStatus={providerKeyStatus}
+          providerCookieBytes={providerCookieBytes}
+          onProviderKeysUpdated={handleProviderKeysUpdated}
+          searchProfile={searchProfile}
+          onProfileUpdated={(updated) => {
+            setSearchProfile(updated);
+            setEphemeralEngines(null);
+          }}
+        />
+
+        <footer className="py-8 text-[0.8125rem] text-neutral-500 dark:text-neutral-400 mt-auto">
+          <div className="mx-auto max-w-7xl px-5 sm:px-8 flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="font-semibold text-neutral-800 dark:text-neutral-200">Pharol</span>
+              <span aria-hidden="true">·</span>
+              <span>Private Metasearch</span>
+            </div>
+
+            <div className="flex items-center gap-3.5 text-[0.8125rem]">
+              <span>Local-only history</span>
+              <span aria-hidden="true">·</span>
+              <button
+                onClick={() => {
+                  setModalInitialTab('mcp');
+                  setIsPrivacyModalOpen(true);
+                }}
+                className="hover:underline hover:text-neutral-900 dark:hover:text-white transition-colors"
+              >
+                MCP &amp; Browser Search
+              </button>
+              <span aria-hidden="true">·</span>
+              <button
+                onClick={() => {
+                  setModalInitialTab('privacy');
+                  setIsPrivacyModalOpen(true);
+                }}
+                className="hover:underline hover:text-neutral-900 dark:hover:text-white transition-colors"
+              >
+                Settings &amp; Privacy
+              </button>
+            </div>
+          </div>
+        </footer>
+      </div>
     </div>
   );
 }

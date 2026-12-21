@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Sparkles, ChevronDown, ChevronUp, ExternalLink, RefreshCw, CornerDownLeft } from 'lucide-react';
 import { UnifiedAnswer, SearchResult, AnswerFollowUpTurn } from '@/lib/search-types';
+import { OpticalGlassPane, OpticalAperture } from './OpticalGlassPane';
 
 interface UnifiedAnswerBoxProps {
   answer: UnifiedAnswer | null;
@@ -14,6 +15,7 @@ interface UnifiedAnswerBoxProps {
   followUpTurns?: AnswerFollowUpTurn[];
   followUpLoading?: boolean;
   onAskFollowUp?: (question: string) => void;
+  className?: string;
 }
 
 export function UnifiedAnswerBox({
@@ -25,6 +27,7 @@ export function UnifiedAnswerBox({
   followUpTurns = [],
   followUpLoading = false,
   onAskFollowUp,
+  className = '',
 }: UnifiedAnswerBoxProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [followUpInput, setFollowUpInput] = useState('');
@@ -66,33 +69,35 @@ export function UnifiedAnswerBox({
   };
 
   return (
-    <section
+    <OpticalGlassPane
+      as="section"
+      iridescent
       aria-label="Unified Answer Synthesis"
-      className="relative mb-7 rounded-3xl pharol-liquid-glass pharol-liquid-iridescent transition-colors"
+      className={`transition-colors ${className}`}
     >
       {/* Header row */}
-      <div className="flex items-center justify-between px-5 py-3.5 border-b border-neutral-900/10 dark:border-white/10">
-        <div className="flex items-center gap-2 text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-          <Sparkles className="h-3.5 w-3.5 text-neutral-600 dark:text-neutral-400" />
-          <span>Unified Answer</span>
+      <div className="flex items-center justify-between gap-2 px-5 pt-4 pb-3">
+        <div className="flex items-center gap-2 min-w-0 text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+          <Sparkles className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0" />
+          <span className="shrink-0">Unified Answer</span>
           {answer && (
             <>
-              <span className="text-neutral-300 dark:text-neutral-700" aria-hidden="true">·</span>
-              <span className="font-normal text-neutral-500 dark:text-neutral-400">
+              <span className="text-neutral-300 dark:text-neutral-700 shrink-0" aria-hidden="true">·</span>
+              <span className="truncate font-normal text-xs text-neutral-500 dark:text-neutral-400">
                 {answer.provider === 'gemini-grounded'
-                  ? `Synthesized across ${answer.citations.length || 1} sources`
-                  : 'Instant synthesis'}
+                  ? `${answer.citations.length || 1} sources`
+                  : 'Instant'}
               </span>
             </>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           {!loading && answer && (
             <button
               type="button"
               onClick={onRegenerate}
-              className="rounded-full pharol-glass-chip p-1.5 text-neutral-600 hover:text-neutral-950 dark:text-neutral-300 dark:hover:text-white transition-colors"
+              className="squircle-xs pharol-glass-chip p-1.5 text-neutral-600 hover:text-neutral-950 dark:text-neutral-300 dark:hover:text-white transition-colors"
               aria-label="Regenerate unified answer"
               title="Regenerate answer"
             >
@@ -102,7 +107,7 @@ export function UnifiedAnswerBox({
           <button
             type="button"
             onClick={() => setCollapsed(!collapsed)}
-            className="rounded-full pharol-glass-chip p-1.5 text-neutral-600 hover:text-neutral-950 dark:text-neutral-300 dark:hover:text-white transition-colors"
+            className="squircle-xs pharol-glass-chip p-1.5 text-neutral-600 hover:text-neutral-950 dark:text-neutral-300 dark:hover:text-white transition-colors"
             aria-expanded={!collapsed}
             aria-label={collapsed ? 'Expand unified answer' : 'Collapse unified answer'}
           >
@@ -112,38 +117,41 @@ export function UnifiedAnswerBox({
       </div>
 
       {!collapsed && (
-        <div className="px-5 py-4 text-left">
+        <div className="px-5 pb-5 text-left space-y-3.5">
           {loading ? (
-            <div className="space-y-2.5 animate-pulse">
-              <div className="h-3.5 w-11/12 rounded bg-neutral-200 dark:bg-neutral-800" />
-              <div className="h-3.5 w-4/5 rounded bg-neutral-200 dark:bg-neutral-800" />
-              <div className="h-3.5 w-2/3 rounded bg-neutral-200 dark:bg-neutral-800" />
-            </div>
+            <OpticalAperture density="text" className="p-4 space-y-2.5 animate-pulse">
+              <div className="h-3.5 w-11/12 rounded bg-neutral-200 dark:bg-white/10" />
+              <div className="h-3.5 w-4/5 rounded bg-neutral-200 dark:bg-white/10" />
+              <div className="h-3.5 w-2/3 rounded bg-neutral-200 dark:bg-white/10" />
+            </OpticalAperture>
           ) : answer ? (
             <div className="space-y-3.5">
-              <p className="text-[15px] leading-relaxed text-neutral-800 dark:text-neutral-200">
-                {renderWithCitations(answer.summary)}
-              </p>
+              {/* Recessed Optical Aperture — synthesis peeks straight into Layer 0 behind smoked veil */}
+              <OpticalAperture density="text" className="p-4 space-y-3">
+                <p className="text-[0.9375rem] leading-[1.62] text-neutral-900 dark:text-[#eef3f8] [text-wrap:pretty]">
+                  {renderWithCitations(answer.summary)}
+                </p>
 
-              {answer.keyPoints && answer.keyPoints.length > 0 && (
-                <ul className="space-y-1.5 pt-1 text-[13.5px] leading-relaxed text-neutral-600 dark:text-neutral-300">
-                  {answer.keyPoints.map((point, idx) => (
-                    <li key={idx} className="flex items-start gap-2">
-                      <span className="mt-2 h-1 w-1 rounded-full bg-neutral-400 dark:bg-neutral-600 shrink-0" />
-                      <span>{renderWithCitations(point)}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
+                {answer.keyPoints && answer.keyPoints.length > 0 && (
+                  <ul className="space-y-2 pt-1 text-sm leading-[1.58] text-neutral-700 dark:text-neutral-300">
+                    {answer.keyPoints.map((point, idx) => (
+                      <li key={idx} className="flex items-start gap-2">
+                        <span className="mt-2 h-1.5 w-1.5 rounded-full bg-sky-500/70 dark:bg-sky-400/70 shrink-0" />
+                        <span>{renderWithCitations(point)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </OpticalAperture>
 
               {answer.citations && answer.citations.length > 0 && (
-                <div className="pt-3 border-t border-neutral-900/10 dark:border-white/10 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
-                  <span className="text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+                  <span className="font-medium text-neutral-400 dark:text-neutral-500">
                     Sources
                   </span>
                   {answer.citations.map((cite) => (
-                    <div key={cite.index} className="inline-flex items-center gap-1.5 max-w-[220px]">
-                      <span className="font-mono text-[11px] text-neutral-400 tabular-nums">
+                    <div key={cite.index} className="inline-flex items-center gap-1 max-w-[180px]">
+                      <span className="font-mono text-xs text-neutral-400 tabular-nums">
                         [{cite.index}]
                       </span>
                       <button
@@ -169,13 +177,13 @@ export function UnifiedAnswerBox({
               )}
 
               {followUpTurns.length > 0 && (
-                <div className="pt-3 border-t border-neutral-900/10 dark:border-white/10 space-y-3">
+                <div className="pt-3 border-t border-neutral-900/10 dark:border-white/[0.08] space-y-3">
                   {followUpTurns.map((turn, idx) => (
-                    <div key={idx} className="space-y-1 text-xs sm:text-[13.5px]">
+                    <div key={idx} className="space-y-1 text-sm">
                       <div className="font-semibold text-neutral-900 dark:text-neutral-100">
                         {turn.question}
                       </div>
-                      <p className="leading-relaxed text-neutral-600 dark:text-neutral-300">
+                      <p className="leading-[1.58] text-neutral-600 dark:text-neutral-300 [text-wrap:pretty]">
                         {renderWithCitations(turn.answer)}
                       </p>
                     </div>
@@ -185,30 +193,30 @@ export function UnifiedAnswerBox({
 
               {followUpLoading && (
                 <div className="pt-2 space-y-2 animate-pulse">
-                  <div className="h-3 w-3/4 rounded bg-neutral-200 dark:bg-neutral-800" />
-                  <div className="h-3 w-1/2 rounded bg-neutral-200 dark:bg-neutral-800" />
+                  <div className="h-3.5 w-3/4 rounded bg-neutral-200 dark:bg-white/10" />
+                  <div className="h-3.5 w-1/2 rounded bg-neutral-200 dark:bg-white/10" />
                 </div>
               )}
 
               {onAskFollowUp && (
                 <form
                   onSubmit={handleFollowUpSubmit}
-                  className="pt-2 flex items-center gap-2 border-t border-neutral-900/10 dark:border-white/10"
+                  className="pt-3 flex items-center gap-2 border-t border-neutral-900/10 dark:border-white/[0.08]"
                 >
                   <input
                     type="text"
                     value={followUpInput}
                     onChange={(e) => setFollowUpInput(e.target.value)}
-                    placeholder="Ask a follow-up grounded in these sources..."
+                    placeholder="Ask a follow-up..."
                     aria-label="Ask a follow-up question"
                     disabled={followUpLoading}
-                    className="flex-1 bg-transparent py-1.5 text-xs sm:text-[13px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500"
+                    className="flex-1 min-w-0 bg-transparent py-1 text-sm text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500"
                   />
                   <button
                     type="submit"
                     disabled={!followUpInput.trim() || followUpLoading}
                     aria-label="Submit follow-up question"
-                    className="inline-flex items-center gap-1 rounded-lg pharol-glass-chip px-3 py-1 text-[11px] font-medium text-neutral-700 disabled:opacity-40 dark:text-neutral-200"
+                    className="inline-flex items-center gap-1 squircle-xs pharol-glass-chip px-3 py-1.5 text-xs font-medium text-neutral-700 disabled:opacity-40 dark:text-neutral-200 shrink-0"
                   >
                     <span>Ask</span>
                     <CornerDownLeft className="h-3 w-3" />
@@ -219,6 +227,6 @@ export function UnifiedAnswerBox({
           ) : null}
         </div>
       )}
-    </section>
+    </OpticalGlassPane>
   );
 }

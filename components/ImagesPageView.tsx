@@ -29,14 +29,14 @@ export function ImagesPageView({
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-      <div className="mb-6">
+    <div className="mx-auto max-w-7xl px-5 py-7 sm:px-8">
+      <div className="mb-7">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             onSearch(query);
           }}
-          className="flex items-center gap-2 max-w-4xl"
+          className="flex items-center gap-2.5 max-w-4xl"
         >
           <div className="relative flex-1">
             <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-neutral-400">
@@ -48,7 +48,7 @@ export function ImagesPageView({
               onChange={(e) => onUpdateQuery(e.target.value)}
               placeholder="Search Openverse & Wikimedia Commons images..."
               aria-label="Search images"
-              className="w-full rounded-full pharol-glass-inset py-2.5 pl-10 pr-12 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-white/50 focus:outline-none focus:ring-2 focus:ring-sky-500/20 dark:text-neutral-100 dark:placeholder:text-neutral-400 transition-colors"
+              className="w-full squircle-md pharol-liquid-dock py-2 pl-10 pr-14 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-white/50 focus:outline-none focus:ring-2 focus:ring-sky-500/20 dark:text-neutral-100 dark:placeholder:text-neutral-400 transition-colors"
             />
             {query && (
               <button
@@ -62,7 +62,7 @@ export function ImagesPageView({
           </div>
           <button
             type="submit"
-            className="rounded-full pharol-liquid-btn px-5 py-2.5 text-xs font-medium shrink-0 whitespace-nowrap"
+            className="squircle-md pharol-liquid-btn px-5 py-2 text-sm font-medium shrink-0 whitespace-nowrap"
           >
             Search Images
           </button>
@@ -88,7 +88,7 @@ export function ImagesPageView({
                 key={img.id}
                 type="button"
                 onClick={() => setSelectedImage(img)}
-                className="group relative overflow-hidden rounded-2xl border border-white/60 bg-white/30 dark:border-white/20 dark:bg-white/5 shadow-md aspect-square text-left"
+                className="group relative overflow-hidden rounded-2xl border border-white/60 bg-white/30 dark:border-white/[0.08] dark:bg-white/5 shadow-md aspect-square text-left"
               >
                 {!broken ? (
                   <img
@@ -128,7 +128,7 @@ export function ImagesPageView({
               type="button"
               onClick={onLoadMore}
               disabled={loadingMore}
-              className="inline-flex items-center gap-2 rounded-full pharol-glass-chip px-5 py-2.5 text-xs font-medium text-neutral-800 disabled:opacity-60 dark:text-neutral-100"
+              className="inline-flex items-center gap-2 squircle-sm pharol-glass-chip px-5 py-2.5 text-xs font-medium text-neutral-800 disabled:opacity-60 dark:text-neutral-100"
             >
               <ChevronDown className="h-3.5 w-3.5" />
               <span>{loadingMore ? 'Loading more images...' : 'Load More Images'}</span>
@@ -137,7 +137,7 @@ export function ImagesPageView({
         )}
       </>
       ) : (
-        <div className="rounded-3xl pharol-liquid-glass p-12 text-center text-xs text-neutral-500 dark:text-neutral-400">
+        <div className="squircle-xl pharol-liquid-glass p-12 text-center text-xs text-neutral-500 dark:text-neutral-400">
           No images found. Search for a topic to browse Openverse &amp; Wikimedia repositories.
         </div>
       )}
@@ -148,10 +148,10 @@ export function ImagesPageView({
           aria-modal="true"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 dark:bg-black/75 backdrop-blur-xl p-4"
         >
-          <div className="relative max-w-4xl w-full rounded-3xl pharol-reader-glass pharol-liquid-iridescent overflow-hidden flex flex-col md:flex-row">
+          <div className="relative max-w-4xl w-full squircle-xl pharol-reader-glass pharol-liquid-iridescent overflow-hidden flex flex-col md:flex-row">
             <button
               onClick={() => setSelectedImage(null)}
-              className="absolute top-3 right-3 z-10 rounded-full pharol-glass-chip p-1.5 text-neutral-800 dark:text-white"
+              className="absolute top-3 right-3 z-10 squircle-xs pharol-glass-chip p-1.5 text-neutral-800 dark:text-white"
               aria-label="Close image preview"
             >
               <X className="h-4 w-4" />
@@ -166,7 +166,7 @@ export function ImagesPageView({
               />
             </div>
 
-            <div className="w-full md:w-80 p-5 flex flex-col justify-between border-t md:border-t-0 md:border-l border-neutral-900/10 dark:border-white/15 text-left text-xs">
+            <div className="w-full md:w-80 p-5 flex flex-col justify-between border-t md:border-t-0 md:border-l border-neutral-900/10 dark:border-white/[0.08] text-left text-xs">
               <div className="space-y-3">
                 <div className="text-[11px] text-neutral-500 dark:text-neutral-400 font-medium">Image Details</div>
                 <h3 className="text-sm font-semibold text-neutral-950 dark:text-white leading-snug">
@@ -176,7 +176,7 @@ export function ImagesPageView({
                   {selectedImage.snippet}
                 </p>
 
-                <div className="space-y-2 pt-3 border-t border-neutral-900/10 dark:border-white/15 text-neutral-500 dark:text-neutral-400">
+                <div className="space-y-2 pt-3 border-t border-neutral-900/10 dark:border-white/[0.08] text-neutral-500 dark:text-neutral-400">
                   <div className="flex justify-between">
                     <span>Source</span>
                     <span className="font-mono text-neutral-900 dark:text-neutral-100">{selectedImage.engine}</span>
@@ -196,12 +196,12 @@ export function ImagesPageView({
                 </div>
               </div>
 
-              <div className="pt-4 mt-4 border-t border-neutral-900/10 dark:border-white/15">
+              <div className="pt-4 mt-4 border-t border-neutral-900/10 dark:border-white/[0.08]">
                 <a
                   href={selectedImage.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full flex items-center justify-center gap-1.5 rounded-full pharol-liquid-btn py-2 text-xs font-medium"
+                  className="w-full flex items-center justify-center gap-1.5 squircle-sm pharol-liquid-btn py-2 text-xs font-medium"
                 >
                   <span>Visit Source</span>
                   <ExternalLink className="h-3.5 w-3.5" />

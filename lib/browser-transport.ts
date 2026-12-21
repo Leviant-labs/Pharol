@@ -10,6 +10,17 @@ const USER_AGENTS: Record<BrowserProfile, string> = {
   firefox144: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:144.0) Gecko/20100101 Firefox/144.0',
 };
 
+export function buildBrowserHeaders(
+  acceptLanguage: string = 'en-US,en;q=0.9',
+  extra: Record<string, string> = {}
+): Record<string, string> {
+  return {
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Accept-Language': acceptLanguage,
+    ...extra,
+  };
+}
+
 // Shared native connection pools; no browser process or persistent cookie jar.
 export async function browserFetch(url: string, init: BrowserRequestInit = {}, browser: BrowserProfile = 'chrome142') {
   const headers = new Headers(init.headers);

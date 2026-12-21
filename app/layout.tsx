@@ -1,25 +1,18 @@
 import type { Metadata } from 'next';
-import { Plus_Jakarta_Sans, Source_Serif_4, JetBrains_Mono } from 'next/font/google';
+import { Geist, Geist_Mono } from 'next/font/google';
 import './globals.css';
 
-const plusJakarta = Plus_Jakarta_Sans({
+const geist = Geist({
   subsets: ['latin'],
   weight: ['400', '500', '600', '700'],
-  variable: '--font-plus-jakarta',
+  variable: '--font-geist',
   display: 'swap',
 });
 
-const sourceSerif = Source_Serif_4({
-  subsets: ['latin'],
-  weight: ['400', '600', '700'],
-  variable: '--font-source-serif',
-  display: 'swap',
-});
-
-const jetbrainsMono = JetBrains_Mono({
+const geistMono = Geist_Mono({
   subsets: ['latin'],
   weight: ['400', '500', '600'],
-  variable: '--font-jetbrains-mono',
+  variable: '--font-geist-mono',
   display: 'swap',
 });
 
@@ -45,10 +38,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html
       lang="en"
-      className={`dark ${plusJakarta.variable} ${sourceSerif.variable} ${jetbrainsMono.variable}`}
+      className={`dark ${geist.variable} ${geistMono.variable}`}
       suppressHydrationWarning
     >
       <head>
+        <meta name="color-scheme" content="dark light" />
         <link
           rel="search"
           type="application/opensearchdescription+xml"
@@ -57,7 +51,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         />
       </head>
       <body
-        className="min-h-screen font-sans pharol-canvas text-neutral-900 dark:text-neutral-100 antialiased transition-colors duration-150"
+        className="min-h-screen font-sans pharol-canvas text-neutral-900 dark:text-[#eef3f8] antialiased transition-colors duration-150"
         suppressHydrationWarning
       >
         {children}

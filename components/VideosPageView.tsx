@@ -23,14 +23,14 @@ export function VideosPageView({
   const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({});
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-      <div className="mb-6">
+    <div className="mx-auto max-w-7xl px-5 py-7 sm:px-8">
+      <div className="mb-7">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             onSearch(query);
           }}
-          className="flex items-center gap-2 max-w-4xl"
+          className="flex items-center gap-2.5 max-w-4xl"
         >
           <div className="relative flex-1">
             <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-neutral-400">
@@ -42,7 +42,7 @@ export function VideosPageView({
               onChange={(e) => onUpdateQuery(e.target.value)}
               placeholder="Search privacy-enhanced YouTube embeds & Internet Archive videos..."
               aria-label="Search videos"
-              className="w-full rounded-full pharol-glass-inset py-2.5 pl-10 pr-12 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-white/50 focus:outline-none focus:ring-2 focus:ring-sky-500/20 dark:text-neutral-100 dark:placeholder:text-neutral-400 transition-colors"
+              className="w-full squircle-md pharol-liquid-dock py-2 pl-10 pr-14 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-white/50 focus:outline-none focus:ring-2 focus:ring-sky-500/20 dark:text-neutral-100 dark:placeholder:text-neutral-400 transition-colors"
             />
             {query && (
               <button
@@ -56,7 +56,7 @@ export function VideosPageView({
           </div>
           <button
             type="submit"
-            className="rounded-full pharol-liquid-btn px-5 py-2.5 text-xs font-medium shrink-0 whitespace-nowrap"
+            className="squircle-md pharol-liquid-btn px-5 py-2 text-sm font-medium shrink-0 whitespace-nowrap"
           >
             Search Videos
           </button>
@@ -68,7 +68,7 @@ export function VideosPageView({
           {[1, 2, 3, 4, 5, 6].map((n) => (
             <div
               key={n}
-              className="rounded-3xl pharol-liquid-glass p-4 space-y-3 animate-pulse"
+              className="squircle-xl pharol-liquid-glass p-4 space-y-3 animate-pulse"
             >
               <div className="aspect-video rounded-xl bg-neutral-900/10 dark:bg-white/10" />
               <div className="h-4 w-3/4 rounded bg-neutral-900/15 dark:bg-white/15" />
@@ -83,7 +83,7 @@ export function VideosPageView({
             return (
               <article
                 key={vid.id}
-                className="group rounded-3xl pharol-liquid-glass p-4 flex flex-col justify-between transition-colors text-left"
+                className="group squircle-xl pharol-liquid-glass p-4 flex flex-col justify-between transition-colors text-left"
               >
                 <div>
                   <button
@@ -109,7 +109,7 @@ export function VideosPageView({
                     )}
 
                     <div className="absolute inset-0 flex items-center justify-center bg-black/25 group-hover:bg-black/10 transition-colors">
-                      <div className="flex h-11 w-11 items-center justify-center rounded-full bg-white/95 text-neutral-950 shadow-md group-hover:scale-105 transition-transform">
+                      <div className="flex h-11 w-11 items-center justify-center squircle-md bg-white/95 text-neutral-950 shadow-md group-hover:scale-105 transition-transform">
                         <Play className="h-5 w-5 fill-current ml-0.5" />
                       </div>
                     </div>
@@ -162,7 +162,7 @@ export function VideosPageView({
           })}
         </div>
       ) : (
-        <div className="rounded-3xl pharol-liquid-glass p-12 text-center text-xs text-neutral-500 dark:text-neutral-400">
+        <div className="squircle-xl pharol-liquid-glass p-12 text-center text-xs text-neutral-500 dark:text-neutral-400">
           No videos found. Search for a topic to browse privacy-enhanced video streams.
         </div>
       )}
@@ -173,14 +173,14 @@ export function VideosPageView({
           aria-modal="true"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 dark:bg-black/75 backdrop-blur-xl p-4"
         >
-          <div className="relative max-w-4xl w-full rounded-3xl pharol-reader-glass pharol-liquid-iridescent overflow-hidden">
-            <div className="flex items-center justify-between p-3.5 border-b border-neutral-900/10 dark:border-white/15 text-xs">
+          <div className="relative max-w-4xl w-full squircle-xl pharol-reader-glass pharol-liquid-iridescent overflow-hidden">
+            <div className="flex items-center justify-between p-3.5 border-b border-neutral-900/10 dark:border-white/[0.08] text-xs">
               <span className="font-semibold text-neutral-950 dark:text-neutral-100 truncate pr-4">
                 {activeEmbed.title}
               </span>
               <button
                 onClick={() => setActiveEmbed(null)}
-                className="rounded-full pharol-glass-chip p-1.5 text-neutral-700 dark:text-neutral-200"
+                className="squircle-xs pharol-glass-chip p-1.5 text-neutral-700 dark:text-neutral-200"
                 aria-label="Close video player"
               >
                 <X className="h-4 w-4" />
@@ -203,7 +203,7 @@ export function VideosPageView({
                     href={activeEmbed.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="rounded-full pharol-liquid-btn px-4 py-2 font-medium"
+                    className="squircle-sm pharol-liquid-btn px-4 py-2 font-medium"
                   >
                     Open Video Directly
                   </a>

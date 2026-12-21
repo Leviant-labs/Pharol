@@ -109,6 +109,16 @@ export function isUrlBookmarked(url: string): boolean {
   }
 }
 
+export function purgeLegacyEngineStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem('searx_active_engines');
+    localStorage.removeItem('searx_active_engines_v');
+  } catch {
+    // storage disabled
+  }
+}
+
 export function clearAllLocalData(): void {
   if (typeof window === 'undefined') return;
   try {
@@ -116,6 +126,7 @@ export function clearAllLocalData(): void {
     localStorage.removeItem(BOOKMARKS_KEY);
     localStorage.removeItem('searx_query_cache');
     localStorage.removeItem(USER_PROVIDER_CONFIG_KEY);
+    purgeLegacyEngineStorage();
   } catch {
     // ignore
   }
@@ -165,53 +176,7 @@ export function setStoredColorTheme(theme: ColorTheme): void {
   }
 }
 
-const ENGINES_KEY = 'searx_active_engines';
-const ENGINES_VERSION_KEY = 'searx_active_engines_v';
 const TIME_RANGE_KEY = 'searx_time_range';
-
-export const KEYLESS_AI_ENGINES = [
-  'exa',
-  'parallel',
-  'tavily',
-  'firecrawl',
-  'freeserp',
-  'keenable',
-  'tinyfish',
-];
-
-export const KEYLESS_DEV_AND_SCIENCE_ENGINES = [
-  'exa-code',
-  'context7',
-  'deepwiki',
-  'gitmcp',
-  'mdn',
-  'npm',
-  'crates',
-  'pypi',
-  'openalex',
-  'europepmc',
-  'pubmed',
-  'arxiv',
-  'crossref',
-  'hal',
-  'semanticscholar',
-  'openaire',
-  'datacite',
-  'inspire',
-];
-
-export const DEFAULT_ACTIVE_ENGINES = [
-  'google',
-  'duckduckgo',
-  'bing',
-  'wikipedia',
-  'marginalia',
-  'github',
-  'stackoverflow',
-  'hackernews',
-  ...KEYLESS_AI_ENGINES,
-  ...KEYLESS_DEV_AND_SCIENCE_ENGINES,
-];
 
 export function getStoredWeatherCity(): string {
   if (typeof window === 'undefined') return 'London';
@@ -226,41 +191,6 @@ export function setStoredWeatherCity(city: string): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(WEATHER_CITY_KEY, city);
-  } catch {
-    // ignore
-  }
-}
-
-export function getStoredActiveEngines(): string[] {
-  if (typeof window === 'undefined') return DEFAULT_ACTIVE_ENGINES;
-  try {
-    const raw = localStorage.getItem(ENGINES_KEY);
-    if (!raw) return DEFAULT_ACTIVE_ENGINES;
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_ACTIVE_ENGINES;
-
-    // Upgrade existing sessions for Google and the keyless developer/science engines
-    const ver = localStorage.getItem(ENGINES_VERSION_KEY);
-    if (ver !== '4') {
-      const merged = Array.from(
-        new Set([...parsed, 'google', ...KEYLESS_AI_ENGINES, ...KEYLESS_DEV_AND_SCIENCE_ENGINES])
-      );
-      localStorage.setItem(ENGINES_KEY, JSON.stringify(merged));
-      localStorage.setItem(ENGINES_VERSION_KEY, '4');
-      return merged;
-    }
-
-    return parsed;
-  } catch {
-    return DEFAULT_ACTIVE_ENGINES;
-  }
-}
-
-export function setStoredActiveEngines(engines: string[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(ENGINES_KEY, JSON.stringify(engines));
-    localStorage.setItem(ENGINES_VERSION_KEY, '4');
   } catch {
     // ignore
   }

@@ -1,13 +1,41 @@
 {
   "name": "@leviant-labs/pharol-cli",
-  "version": "0.1.1",
-  "private": true,
-  "description": "Standalone Pharol search and webpage reader CLI",
+  "version": "0.2.0",
+  "description": "Standalone Pharol search, reader, paper and MCP CLI",
   "type": "commonjs",
+  "license": "AGPL-3.0-or-later",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Leviant-labs/Pharol.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/Leviant-labs/Pharol#readme",
+  "bugs": {
+    "url": "https://github.com/Leviant-labs/Pharol/issues"
+  },
+  "keywords": [
+    "pharol",
+    "metasearch",
+    "search",
+    "cli",
+    "mcp",
+    "reader",
+    "privacy"
+  ],
   "bin": {
     "pharol": "dist/cli.js"
   },
-  "files": ["dist", "source", "third_party", "tsconfig.build.json"],
+  "files": [
+    "dist",
+    "source",
+    "third_party",
+    "tsconfig.build.json",
+    "LICENSE",
+    "README.md"
+  ],
   "engines": {
     "node": ">=20.18.1"
   },

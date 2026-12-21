@@ -21,6 +21,7 @@ import {
 } from '@/lib/search-types';
 import { ReaderModeModal } from './ReaderModeModal';
 import { UnifiedAnswerBox } from './UnifiedAnswerBox';
+import { OpticalGlassPane, OpticalAperture } from './OpticalGlassPane';
 
 interface AcademiaPageViewProps {
   results: SearchResult[];
@@ -117,6 +118,10 @@ export function AcademiaPageView({
     { id: 'hal', label: 'HAL' },
     { id: 'datacite', label: 'DataCite' },
     { id: 'core', label: 'CORE' },
+    { id: 'exa', label: 'Exa Science' },
+    { id: 'keenable', label: 'Keenable' },
+    { id: 'parallel', label: 'Parallel' },
+    { id: 'jina-search', label: 'Jina Science' },
   ];
 
   const sectionFiltered =
@@ -184,15 +189,15 @@ export function AcademiaPageView({
   }, [displayedResults, focusedIndex, activePaper]);
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+    <div className="mx-auto max-w-7xl px-5 py-7 sm:px-8">
       {/* Search Header */}
-      <div className="mb-6">
+      <div className="mb-7">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             onSearch(query);
           }}
-          className="flex items-center gap-2 max-w-4xl"
+          className="flex items-center gap-2.5 max-w-4xl"
         >
           <div className="relative flex-1">
             <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-neutral-400">
@@ -203,9 +208,9 @@ export function AcademiaPageView({
               type="text"
               value={query}
               onChange={(e) => onUpdateQuery(e.target.value)}
-              placeholder="Search OpenAlex, Semantic Scholar, OpenAIRE, PubMed, arXiv, INSPIRE-HEP, DataCite..."
+              placeholder="Search OpenAlex, Europe PMC, CrossRef, arXiv, Semantic Scholar, INSPIRE-HEP, Exa..."
               aria-label="Search academic literature"
-              className="w-full rounded-full pharol-glass-inset py-2.5 pl-10 pr-12 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-white/50 focus:outline-none focus:ring-2 focus:ring-sky-500/20 dark:text-neutral-100 dark:placeholder:text-neutral-400 transition-colors"
+              className="w-full squircle-md pharol-liquid-dock py-2 pl-10 pr-14 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-white/50 focus:outline-none focus:ring-2 focus:ring-sky-500/20 dark:text-neutral-100 dark:placeholder:text-neutral-400 transition-colors"
             />
             {query && (
               <button
@@ -219,14 +224,14 @@ export function AcademiaPageView({
           </div>
           <button
             type="submit"
-            className="rounded-full pharol-liquid-btn px-5 py-2.5 text-xs font-medium shrink-0 whitespace-nowrap"
+            className="squircle-md pharol-liquid-btn px-5 py-2 text-sm font-medium shrink-0 whitespace-nowrap"
           >
             Search Papers
           </button>
         </form>
 
         {/* Science Section tabs */}
-        <div className="flex items-center gap-1.5 mt-4 overflow-x-auto scrollbar-none text-xs">
+        <div className="flex items-center gap-2 mt-4 overflow-x-auto scrollbar-none text-[0.8125rem]">
           {sections.map((sec) => {
             const count =
               sec.id === 'all'
@@ -240,7 +245,7 @@ export function AcademiaPageView({
                   setSectionOverride({ key: contextKey, value: sec.id });
                   setSourceOverride({ key: contextKey, value: 'all' });
                 }}
-                className={`rounded-full px-3.5 py-1.5 font-medium transition-colors shrink-0 whitespace-nowrap ${
+                className={`squircle-sm px-4 py-1.5 font-medium transition-colors shrink-0 whitespace-nowrap ${
                   sectionFilter === sec.id
                     ? 'pharol-liquid-btn'
                     : 'pharol-glass-chip text-neutral-700 dark:text-neutral-200'
@@ -266,9 +271,9 @@ export function AcademiaPageView({
                   key={src.id}
                   type="button"
                   onClick={() => setSourceOverride({ key: contextKey, value: src.id })}
-                  className={`rounded-full px-3 py-1 transition-colors shrink-0 whitespace-nowrap ${
+                  className={`squircle-xs px-3 py-1 transition-colors shrink-0 whitespace-nowrap ${
                     sourceFilter === src.id
-                      ? 'pharol-glass-chip font-semibold text-neutral-950 dark:text-white ring-1 ring-neutral-900/20 dark:ring-white/35'
+                      ? 'pharol-glass-chip font-semibold text-neutral-950 dark:text-white ring-1 ring-neutral-900/20 dark:ring-sky-300/20'
                       : 'text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200'
                   }`}
                 >
@@ -282,9 +287,11 @@ export function AcademiaPageView({
 
       {/* Separated Concept Overview / Academic Wiki Card (explicitly isolated from paper rankings) */}
       {!loading && conceptOverview && (
-        <section
+        <OpticalGlassPane
+          as="section"
+          iridescent
           aria-label="Background Concept Reference"
-          className="relative mb-6 rounded-3xl pharol-liquid-glass pharol-liquid-iridescent p-5 sm:p-6 text-left"
+          className="mb-6 p-5 sm:p-6 text-left"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-neutral-900/10 dark:border-white/12 text-xs">
             <div className="flex items-center gap-2 min-w-0">
@@ -301,7 +308,7 @@ export function AcademiaPageView({
                 </>
               )}
             </div>
-            <span className="rounded-full pharol-glass-chip px-2.5 py-0.5 text-[10px] font-mono text-neutral-600 dark:text-neutral-300 whitespace-nowrap">
+            <span className="squircle-xs pharol-glass-chip px-2.5 py-0.5 text-[10px] font-mono text-neutral-600 dark:text-neutral-300 whitespace-nowrap">
               Background Concept Reference · Excluded from Paper Ranking
             </span>
           </div>
@@ -320,7 +327,7 @@ export function AcademiaPageView({
                   {conceptOverview.attributes.map((attr, idx) => (
                     <span
                       key={idx}
-                      className="rounded-full pharol-glass-inset px-2.5 py-0.5 text-neutral-700 dark:text-neutral-200 font-mono"
+                      className="squircle-xs pharol-glass-inset px-2.5 py-0.5 text-neutral-700 dark:text-neutral-200 font-mono"
                     >
                       <span className="text-neutral-500 dark:text-neutral-400">{attr.label}: </span>
                       <span className="font-semibold">{attr.value}</span>
@@ -348,7 +355,7 @@ export function AcademiaPageView({
                           onUpdateQuery(label);
                           onSearch(label);
                         }}
-                        className="rounded-full pharol-glass-chip px-2.5 py-0.5 text-neutral-700 hover:text-neutral-950 dark:text-neutral-200 dark:hover:text-white transition-colors"
+                        className="squircle-xs pharol-glass-chip px-2.5 py-0.5 text-neutral-700 hover:text-neutral-950 dark:text-neutral-200 dark:hover:text-white transition-colors"
                       >
                         {label}
                       </button>
@@ -389,7 +396,7 @@ export function AcademiaPageView({
             </div>
 
             {conceptOverview.secondaryReference && (
-              <div className="lg:col-span-4 rounded-2xl pharol-glass-inset p-4 space-y-2">
+              <OpticalAperture density="text" className="lg:col-span-4 p-4 space-y-2">
                 <div className="text-[10px] font-mono uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
                   {conceptOverview.secondaryReference.source}
                 </div>
@@ -429,14 +436,15 @@ export function AcademiaPageView({
                     <ExternalLink className="h-3 w-3" />
                   </a>
                 </div>
-              </div>
+              </OpticalAperture>
             )}
           </div>
-        </section>
+        </OpticalGlassPane>
       )}
 
       {!loading && results.length > 0 && (
         <UnifiedAnswerBox
+          className="mb-6"
           answer={unifiedAnswer}
           loading={answerLoading}
           onRegenerate={onRegenerateAnswer}
@@ -459,7 +467,7 @@ export function AcademiaPageView({
       )}
 
       {loading ? (
-        <div className="rounded-3xl pharol-liquid-glass px-5 sm:px-6 py-2 divide-y divide-neutral-900/10 dark:divide-white/12">
+        <div className="squircle-xl pharol-liquid-glass px-5 sm:px-6 py-2 divide-y divide-neutral-900/10 dark:divide-white/[0.06]">
           {[1, 2, 3, 4].map((n) => (
             <div key={n} className="py-5 space-y-2.5 animate-pulse">
               <div className="h-4 w-1/2 rounded bg-neutral-900/15 dark:bg-white/15" />
@@ -470,7 +478,7 @@ export function AcademiaPageView({
         </div>
       ) : displayedResults.length > 0 ? (
         <>
-          <main aria-label="Academic Results" className="rounded-3xl pharol-liquid-glass px-5 sm:px-6 py-2 divide-y divide-neutral-900/10 dark:divide-white/12">
+          <main aria-label="Academic Results" className="squircle-xl pharol-liquid-glass px-5 sm:px-6 py-2 divide-y divide-neutral-900/10 dark:divide-white/[0.06]">
             {displayedResults.map((paper, idx) => {
               const sec = inferScienceSection(paper);
               return (
@@ -480,7 +488,7 @@ export function AcademiaPageView({
                   onClick={() => setFocusedIndex(idx)}
                   className={`py-5 text-left transition-colors ${
                     focusedIndex === idx
-                      ? 'bg-white/50 dark:bg-white/10 -mx-3 px-3 rounded-2xl ring-1 ring-neutral-900/15 dark:ring-white/25'
+                      ? 'bg-white/50 dark:bg-white/10 -mx-3 px-3 rounded-2xl ring-1 ring-neutral-900/15 dark:ring-sky-300/20'
                       : ''
                   }`}
                 >
@@ -490,7 +498,7 @@ export function AcademiaPageView({
                         {paper.engine}
                       </span>
                       {sec !== 'papers' && (
-                        <span className="rounded-full pharol-glass-inset px-2 py-0.5 text-[10px] uppercase tracking-wide text-neutral-600 dark:text-neutral-300">
+                        <span className="squircle-xs pharol-glass-inset px-2 py-0.5 text-[10px] uppercase tracking-wide text-neutral-600 dark:text-neutral-300">
                           {sec === 'preprints' ? 'Preprint' : 'Dataset'}
                         </span>
                       )}
@@ -514,7 +522,7 @@ export function AcademiaPageView({
                     )}
                   </div>
 
-                  <h3 className="text-[17px] font-semibold text-neutral-950 dark:text-white leading-snug">
+                  <h3 className="text-[1.1875rem] font-semibold text-neutral-950 dark:text-white leading-snug">
                     <a
                       href={paper.url}
                       target="_blank"
@@ -526,27 +534,27 @@ export function AcademiaPageView({
                   </h3>
 
                   {Boolean(paper.authors?.length || paper.journal) && (
-                    <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                    <div className="mt-1.5 text-[0.8125rem] text-neutral-500 dark:text-neutral-400">
                       {paper.authors && paper.authors.length > 0 && (
                         <span>{paper.authors.join(', ')}</span>
                       )}
                       {Boolean(paper.authors?.length) && Boolean(paper.journal) && (
                         <span aria-hidden="true"> · </span>
                       )}
-                      {paper.journal && <span className="italic font-serif">{paper.journal}</span>}
+                      {paper.journal && <span className="italic">{paper.journal}</span>}
                     </div>
                   )}
 
                   {paper.tldr && (
-                    <div className="mt-2 rounded-2xl pharol-glass-inset px-3.5 py-2 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
-                      <Sparkles className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                    <div className="mt-2.5 rounded-2xl pharol-glass-inset px-4 py-2.5 text-[0.8125rem] text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
+                      <Sparkles className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                       <span>
                         <strong className="font-semibold">TL;DR:</strong> {paper.tldr}
                       </span>
                     </div>
                   )}
 
-                  <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-300 leading-relaxed line-clamp-3">
+                  <p className="mt-2 text-[0.9375rem] text-neutral-600 dark:text-neutral-300 leading-[1.6] [text-wrap:pretty] line-clamp-3">
                     {paper.snippet}
                   </p>
 
@@ -623,7 +631,7 @@ export function AcademiaPageView({
                 type="button"
                 onClick={onLoadMore}
                 disabled={loadingMore}
-                className="inline-flex items-center gap-2 rounded-full pharol-glass-chip px-5 py-2.5 text-xs font-medium text-neutral-800 disabled:opacity-60 dark:text-neutral-100"
+                className="inline-flex items-center gap-2 squircle-sm pharol-glass-chip px-5 py-2.5 text-xs font-medium text-neutral-800 disabled:opacity-60 dark:text-neutral-100"
               >
                 <ChevronDown className="h-3.5 w-3.5" />
                 <span>{loadingMore ? 'Loading more papers...' : 'Load More Papers'}</span>
@@ -632,7 +640,7 @@ export function AcademiaPageView({
           )}
         </>
       ) : (
-        <div className="rounded-3xl pharol-liquid-glass p-12 text-center text-xs text-neutral-500 dark:text-neutral-400">
+        <div className="squircle-xl pharol-liquid-glass p-12 text-center text-xs text-neutral-500 dark:text-neutral-400">
           No scholarly papers found in this filter. Try switching to All Scholarly Works or refining your query.
         </div>
       )}

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { CodeSection, SearchResult } from '@/lib/search-types';
 import { ReaderModeModal } from './ReaderModeModal';
+import { OpticalGlassPane, OpticalAperture } from './OpticalGlassPane';
 
 interface CodePageViewProps {
   results: SearchResult[];
@@ -71,10 +72,11 @@ export function CodePageView({
     const eng = item.engine.toLowerCase();
     if (
       eng.includes('context7') ||
-      eng.includes('exa-code') ||
       eng.includes('gitmcp') ||
       eng.includes('mdn') ||
-      eng.includes('firecrawl-dev')
+      eng.includes('parallel') ||
+      eng.includes('exa') ||
+      eng.includes('keenable')
     ) {
       return 'docs';
     }
@@ -172,14 +174,14 @@ export function CodePageView({
   };
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
-      <div className="mb-6">
+    <div className="mx-auto max-w-7xl px-5 py-7 sm:px-8">
+      <div className="mb-7">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             onSearch(query);
           }}
-          className="flex items-center gap-2 max-w-4xl"
+          className="flex items-center gap-2.5 max-w-4xl"
         >
           <div className="relative flex-1">
             <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-neutral-400">
@@ -190,9 +192,9 @@ export function CodePageView({
               type="text"
               value={query}
               onChange={(e) => onUpdateQuery(e.target.value)}
-              placeholder="Search Context7, Exa Code, DeepWiki, Google Code Wiki, GitMCP, GitHub, npm/PyPI/Crates..."
+              placeholder="Search GitHub, grep.app, Parallel, Exa, Context7, DeepWiki, npm/PyPI/Crates..."
               aria-label="Search code"
-              className="w-full rounded-full pharol-glass-inset py-2.5 pl-10 pr-12 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-white/50 focus:outline-none focus:ring-2 focus:ring-sky-500/20 dark:text-neutral-100 dark:placeholder:text-neutral-400 transition-colors"
+              className="w-full squircle-md pharol-liquid-dock py-2 pl-10 pr-14 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-white/50 focus:outline-none focus:ring-2 focus:ring-sky-500/20 dark:text-neutral-100 dark:placeholder:text-neutral-400 transition-colors"
             />
             {query && (
               <button
@@ -206,13 +208,13 @@ export function CodePageView({
           </div>
           <button
             type="submit"
-            className="rounded-full pharol-liquid-btn px-5 py-2.5 text-xs font-medium shrink-0 whitespace-nowrap"
+            className="squircle-md pharol-liquid-btn px-5 py-2 text-sm font-medium shrink-0 whitespace-nowrap"
           >
             Search Code
           </button>
         </form>
 
-        <div className="flex items-center gap-1.5 mt-4 text-xs overflow-x-auto scrollbar-none">
+        <div className="flex items-center gap-2 mt-4 text-[0.8125rem] overflow-x-auto scrollbar-none">
           {sections.map((f) => {
             const count =
               f.id === 'all'
@@ -223,7 +225,7 @@ export function CodePageView({
                 key={f.id}
                 type="button"
                 onClick={() => setSectionOverride({ key: contextKey, value: f.id })}
-                className={`rounded-full px-3.5 py-1.5 font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`squircle-sm px-4 py-1.5 font-medium transition-colors whitespace-nowrap shrink-0 ${
                   section === f.id
                     ? 'pharol-liquid-btn'
                     : 'pharol-glass-chip text-neutral-700 dark:text-neutral-200'
@@ -237,7 +239,7 @@ export function CodePageView({
       </div>
 
       {loading ? (
-        <div className="rounded-3xl pharol-liquid-glass px-5 sm:px-6 py-2 divide-y divide-neutral-900/10 dark:divide-white/12">
+        <div className="squircle-xl pharol-liquid-glass px-5 sm:px-6 py-2 divide-y divide-neutral-900/10 dark:divide-white/[0.06]">
           {[1, 2, 3, 4].map((n) => (
             <div key={n} className="py-5 space-y-2.5 animate-pulse">
               <div className="h-4 w-1/3 rounded bg-neutral-900/15 dark:bg-white/15" />
@@ -247,7 +249,8 @@ export function CodePageView({
         </div>
       ) : displayedResults.length > 0 ? (
         <>
-          <div className="rounded-3xl pharol-liquid-glass px-5 sm:px-6 py-2 divide-y divide-neutral-900/10 dark:divide-white/12">
+          <OpticalGlassPane className="px-4 sm:px-6 py-3">
+            <div className="space-y-1">
             {displayedResults.map((item, idx) => {
               const sec = inferCodeSection(item);
               const isSO = item.engine.includes('stackoverflow');
@@ -257,16 +260,16 @@ export function CodePageView({
                   key={item.id}
                   data-code-index={idx}
                   onClick={() => setFocusedIndex(idx)}
-                  className={`py-5 text-left transition-colors ${
+                  className={`rounded-2xl px-3.5 py-4 text-left transition-colors ${
                     focusedIndex === idx
-                      ? 'bg-white/50 dark:bg-white/10 -mx-3 px-3 rounded-2xl ring-1 ring-neutral-900/15 dark:ring-white/25'
-                      : ''
+                      ? 'bg-white/55 dark:bg-white/[0.07] ring-1 ring-sky-500/25 dark:ring-sky-400/30'
+                      : 'hover:bg-neutral-900/[0.035] dark:hover:bg-white/[0.035]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 text-xs text-neutral-500 dark:text-neutral-400 mb-1">
                     <span className="font-mono text-[11px] truncate">{item.displayedUrl}</span>
                     <div className="flex items-center gap-2 text-[11px] shrink-0">
-                      <span className="rounded-full pharol-glass-inset px-2 py-0.5 text-[10px] text-neutral-600 dark:text-neutral-300">
+                      <span className="squircle-xs pharol-glass-inset px-2 py-0.5 text-[10px] text-neutral-600 dark:text-neutral-300">
                         {sectionBadgeLabel[sec]}
                       </span>
                       <span className="font-mono">{item.engine}</span>
@@ -279,7 +282,7 @@ export function CodePageView({
                     </div>
                   </div>
 
-                  <h3 className="text-[17px] font-semibold text-neutral-950 dark:text-white leading-snug">
+                  <h3 className="text-[1.1875rem] font-semibold text-neutral-950 dark:text-white leading-snug">
                     <a
                       href={item.url}
                       target="_blank"
@@ -290,26 +293,28 @@ export function CodePageView({
                     </a>
                   </h3>
 
-                  <p className="mt-1.5 text-sm text-neutral-600 dark:text-neutral-300 leading-relaxed">
+                  <p className="mt-1.5 text-[0.9375rem] text-neutral-600 dark:text-neutral-300 leading-[1.6] [text-wrap:pretty]">
                     {item.snippet}
                   </p>
 
-                  {/* Package install command bar */}
+                  {/* Package install command aperture */}
                   {item.installCommand && (
                     <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleCopy(item.installCommand!, `pkg-${item.id}`)}
-                        className="inline-flex items-center gap-2 rounded-full pharol-glass-inset px-3 py-1 text-xs font-mono text-neutral-800 dark:text-neutral-200 hover:border-white/40 transition-colors"
-                      >
-                        <Package className="h-3.5 w-3.5 text-neutral-500" />
-                        <span>{item.installCommand}</span>
-                        {copiedId === `pkg-${item.id}` ? (
-                          <Check className="h-3 w-3 text-emerald-500" />
-                        ) : (
-                          <Copy className="h-3 w-3 text-neutral-400" />
-                        )}
-                      </button>
+                      <OpticalAperture density="display" radius={10} className="inline-flex">
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(item.installCommand!, `pkg-${item.id}`)}
+                          className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-mono text-neutral-800 dark:text-[#eef3f8] transition-colors"
+                        >
+                          <Package className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                          <span>{item.installCommand}</span>
+                          {copiedId === `pkg-${item.id}` ? (
+                            <Check className="h-3 w-3 text-emerald-500" />
+                          ) : (
+                            <Copy className="h-3 w-3 text-neutral-400" />
+                          )}
+                        </button>
+                      </OpticalAperture>
                       {item.version && (
                         <span className="text-[11px] font-mono text-neutral-500 dark:text-neutral-400">
                           v{item.version}
@@ -332,7 +337,7 @@ export function CodePageView({
                                 url: item.wikiUrls!.deepwiki!,
                               })
                             }
-                            className="inline-flex items-center gap-1 rounded-full pharol-glass-chip px-2.5 py-1 font-medium text-neutral-800 dark:text-neutral-100"
+                            className="inline-flex items-center gap-1 squircle-xs pharol-glass-chip px-2.5 py-1 font-medium text-neutral-800 dark:text-neutral-100"
                           >
                             <FileCode2 className="h-3 w-3 text-sky-600 dark:text-sky-400" />
                             <span>DeepWiki Preview</span>
@@ -341,7 +346,7 @@ export function CodePageView({
                             href={item.wikiUrls.deepwiki}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 rounded-full pharol-glass-inset px-2.5 py-1 text-neutral-700 hover:text-neutral-950 dark:text-neutral-300 dark:hover:text-white"
+                            className="inline-flex items-center gap-1 squircle-xs pharol-glass-inset px-2.5 py-1 text-neutral-700 hover:text-neutral-950 dark:text-neutral-300 dark:hover:text-white"
                           >
                             <span>DeepWiki</span>
                             <ExternalLink className="h-2.5 w-2.5" />
@@ -354,7 +359,7 @@ export function CodePageView({
                           href={item.wikiUrls.googleCodeWiki}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 rounded-full pharol-glass-inset px-2.5 py-1 text-neutral-700 hover:text-neutral-950 dark:text-neutral-300 dark:hover:text-white"
+                          className="inline-flex items-center gap-1 squircle-xs pharol-glass-inset px-2.5 py-1 text-neutral-700 hover:text-neutral-950 dark:text-neutral-300 dark:hover:text-white"
                         >
                           <span>Google Code Wiki</span>
                           <ExternalLink className="h-2.5 w-2.5" />
@@ -366,7 +371,7 @@ export function CodePageView({
                           href={item.wikiUrls.openDeepWiki}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 rounded-full pharol-glass-inset px-2.5 py-1 text-emerald-700 dark:text-emerald-300 hover:underline"
+                          className="inline-flex items-center gap-1 squircle-xs pharol-glass-inset px-2.5 py-1 text-emerald-700 dark:text-emerald-300 hover:underline"
                         >
                           <span>OpenDeepWiki</span>
                           <ExternalLink className="h-2.5 w-2.5" />
@@ -377,7 +382,7 @@ export function CodePageView({
                         <button
                           type="button"
                           onClick={() => handleCopy(item.mcpUrl!, `mcp-${item.id}`)}
-                          className="inline-flex items-center gap-1 rounded-full pharol-glass-chip px-2.5 py-1 font-mono text-neutral-700 dark:text-neutral-200"
+                          className="inline-flex items-center gap-1 squircle-xs pharol-glass-chip px-2.5 py-1 font-mono text-neutral-700 dark:text-neutral-200"
                           title={`Copy GitMCP endpoint: ${item.mcpUrl}`}
                         >
                           {copiedId === `mcp-${item.id}` ? (
@@ -476,7 +481,8 @@ export function CodePageView({
                 </article>
               );
             })}
-          </div>
+            </div>
+          </OpticalGlassPane>
 
           {hasMore && (
             <div className="pt-6 pb-2 flex justify-center">
@@ -484,7 +490,7 @@ export function CodePageView({
                 type="button"
                 onClick={onLoadMore}
                 disabled={loadingMore}
-                className="inline-flex items-center gap-2 rounded-full pharol-glass-chip px-5 py-2.5 text-xs font-medium text-neutral-800 disabled:opacity-60 dark:text-neutral-100"
+                className="inline-flex items-center gap-2 squircle-sm pharol-glass-chip px-5 py-2.5 text-xs font-medium text-neutral-800 disabled:opacity-60 dark:text-neutral-100"
               >
                 <ChevronDown className="h-3.5 w-3.5" />
                 <span>{loadingMore ? 'Loading more results...' : 'Load More Code Results'}</span>
@@ -493,7 +499,7 @@ export function CodePageView({
           )}
         </>
       ) : (
-        <div className="rounded-3xl pharol-liquid-glass p-12 text-center text-xs text-neutral-500 dark:text-neutral-400">
+        <div className="squircle-xl pharol-liquid-glass p-12 text-center text-xs text-neutral-500 dark:text-neutral-400">
           No results in this code section. Switch to All or broaden your query.
         </div>
       )}

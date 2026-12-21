@@ -9,6 +9,9 @@ import {
   UnifiedAnswer,
 } from '@/lib/search-types';
 import { extractDomain } from '@/lib/search-engine';
+import { resolveProviderConfig } from '@/lib/provider-config';
+import { requestProviderContext } from '@/lib/provider-credentials';
+import { fetchJinaMarkdown } from '@/lib/providers/ai/jina';
 
 interface AnswerRequestBody {
   query: string;
@@ -183,21 +186,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(buildFallbackAnswer());
     }
 
-    // Lightly enrich top 2 non-Wikipedia URLs with page text (1.4s budget) for faster Gemini grounding
+    const resolvedProviders = resolveProviderConfig(requestProviderContext(req));
+
+    // Lightly enrich top 2 non-Wikipedia URLs via Jina Reader helper (1.4s budget, Tier 2 overflow on cooldown)
     const enrichedSnippets = new Map<number, string>();
     if (!followUpQuestion) {
       await Promise.allSettled(
         topResults.slice(0, 2).map(async (r, i) => {
           if (!r.url || r.url.includes('wikipedia.org')) return;
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 1400);
           try {
-            const res = await fetch(`https://r.jina.ai/${r.url}`, {
-              headers: { Accept: 'text/plain' },
-              signal: controller.signal,
-            });
-            if (res.ok) {
-              const md = await res.text();
+            let mdOutcome = await fetchJinaMarkdown(r.url, { tier: 'keyless', timeoutMs: 1400 });
+            if (mdOutcome.status !== 'ok' && resolvedProviders.jinaApiKey) {
+              mdOutcome = await fetchJinaMarkdown(r.url, {
+                tier: 'keyed',
+                apiKey: resolvedProviders.jinaApiKey,
+                timeoutMs: 1400,
+              });
+            }
+            if (mdOutcome.status === 'ok' && mdOutcome.data) {
+              const md = mdOutcome.data;
               const bodyIdx = md.indexOf('Markdown Content:');
               const body = (bodyIdx >= 0 ? md.slice(bodyIdx + 17) : md)
                 .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
@@ -209,8 +216,6 @@ export async function POST(req: NextRequest) {
             }
           } catch {
             // keep original snippet
-          } finally {
-            clearTimeout(timer);
           }
         })
       );

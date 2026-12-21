@@ -10,7 +10,7 @@ import {
   Bookmark,
   BookOpen,
 } from 'lucide-react';
-import { NewsAccessFilter, SearchResult } from '@/lib/search-types';
+import { NewsAccessFilter, SearchRegion, SearchResult } from '@/lib/search-types';
 import {
   classifySourceAccess,
   extractTopicClusters,
@@ -27,6 +27,7 @@ interface NewsPageViewProps {
   onSelectTopic: (topicQuery: string) => void;
   accessFilter: NewsAccessFilter;
   onChangeAccessFilter: (filter: NewsAccessFilter) => void;
+  activeRegion?: SearchRegion;
   isBookmarked: (url: string) => boolean;
   onToggleBookmark: (result: SearchResult) => void;
 }
@@ -40,6 +41,7 @@ export function NewsPageView({
   onSelectTopic,
   accessFilter,
   onChangeAccessFilter,
+  activeRegion,
   isBookmarked,
   onToggleBookmark,
 }: NewsPageViewProps) {
@@ -71,24 +73,30 @@ export function NewsPageView({
   ];
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+    <div className="mx-auto max-w-7xl px-5 py-7 sm:px-8">
       {/* Editorial News Header */}
-      <div className="mb-8 border-b border-neutral-900/10 dark:border-white/15 pb-6">
+      <div className="mb-8 border-b border-neutral-900/10 dark:border-white/[0.08] pb-6">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-neutral-950 dark:text-white">
+            <h1 className="text-3xl font-bold tracking-tight text-neutral-950 dark:text-white [text-wrap:balance]">
               Direct News Wire
             </h1>
-            <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-              Aggregated across RTP, Observador, ECO, Notícias ao Minuto, BBC, NPR, The Guardian, Firecrawl News, Tavily News, TinyFish News, DuckDuckGo News &amp; Bing News · Direct publisher URLs
+            <p className="mt-1.5 text-sm text-neutral-500 dark:text-neutral-400">
+              Aggregated across regional &amp; global wires (BBC, NPR, The Guardian, Ars Technica, RTP, Observador, ECO, Notícias ao Minuto), localized Google News RSS, Substack, TinyFish AI search, DuckDuckGo News &amp; Bing News · Direct publisher URLs
             </p>
           </div>
-          <div className="flex items-center gap-3 font-mono text-xs text-neutral-500 dark:text-neutral-400 tabular-nums shrink-0 whitespace-nowrap">
+          <div className="flex items-center gap-3 font-mono text-[0.8125rem] text-neutral-500 dark:text-neutral-400 tabular-nums shrink-0 whitespace-nowrap">
+            {activeRegion && activeRegion !== 'auto' && (
+              <>
+                <span className="text-xs text-sky-700 dark:text-sky-400">{activeRegion}</span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
             <span>{filteredNews.length} stories</span>
             {accessFilter !== 'all' && hiddenSubscriptionCount > 0 && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="text-[11px] text-neutral-400">
+                <span className="text-xs text-neutral-400">
                   {hiddenSubscriptionCount} subscription gated hidden
                 </span>
               </>
@@ -101,7 +109,7 @@ export function NewsPageView({
             e.preventDefault();
             onSearch(query);
           }}
-          className="mt-4 flex items-center gap-2 max-w-3xl"
+          className="mt-5 flex items-center gap-2.5 max-w-3xl"
         >
           <div className="relative flex-1">
             <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-neutral-400">
@@ -113,7 +121,7 @@ export function NewsPageView({
               onChange={(e) => onUpdateQuery(e.target.value)}
               placeholder="Search breaking stories, publishers, or topics..."
               aria-label="Search news"
-              className="w-full rounded-full pharol-glass-inset py-2.5 pl-10 pr-12 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-white/50 focus:outline-none focus:ring-2 focus:ring-sky-500/20 dark:text-neutral-100 dark:placeholder:text-neutral-400 transition-colors"
+              className="w-full squircle-md pharol-liquid-dock py-2 pl-10 pr-14 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-white/50 focus:outline-none focus:ring-2 focus:ring-sky-500/20 dark:text-neutral-100 dark:placeholder:text-neutral-400 transition-colors"
             />
             {query && (
               <button
@@ -127,18 +135,18 @@ export function NewsPageView({
           </div>
           <button
             type="submit"
-            className="rounded-full pharol-liquid-btn px-5 py-2.5 text-xs font-medium shrink-0 whitespace-nowrap"
+            className="squircle-md pharol-liquid-btn px-5 py-2 text-sm font-medium shrink-0 whitespace-nowrap"
           >
             Search News
           </button>
         </form>
 
         {/* Segmented Topic + Access Filter Row */}
-        <div className="flex flex-wrap items-center justify-between gap-3 mt-4 text-xs">
-          <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+        <div className="flex flex-wrap items-center justify-between gap-3 mt-5 text-[0.8125rem]">
+          <div className="flex items-center gap-2 overflow-x-auto scrollbar-none">
             <button
               onClick={() => setActiveTopicFilter(null)}
-              className={`rounded-full px-3.5 py-1.5 font-medium transition-colors shrink-0 whitespace-nowrap ${
+              className={`squircle-sm px-4 py-1.5 font-medium transition-colors shrink-0 whitespace-nowrap ${
                 activeTopicFilter === null
                   ? 'pharol-liquid-btn'
                   : 'pharol-glass-chip text-neutral-700 dark:text-neutral-200'
@@ -152,7 +160,7 @@ export function NewsPageView({
                 onClick={() =>
                   setActiveTopicFilter(activeTopicFilter === c.topic ? null : c.topic)
                 }
-                className={`rounded-full px-3.5 py-1.5 font-medium transition-colors shrink-0 whitespace-nowrap ${
+                className={`squircle-sm px-4 py-1.5 font-medium transition-colors shrink-0 whitespace-nowrap ${
                   activeTopicFilter === c.topic
                     ? 'pharol-liquid-btn'
                     : 'pharol-glass-chip text-neutral-700 dark:text-neutral-200'
@@ -164,7 +172,7 @@ export function NewsPageView({
           </div>
 
           <div
-            className="flex items-center gap-1 rounded-full pharol-glass-inset p-1 shrink-0"
+            className="flex items-center gap-1 squircle-sm pharol-glass-inset p-1 shrink-0"
             role="group"
             aria-label="Source access filter"
           >
@@ -176,7 +184,7 @@ export function NewsPageView({
                   setActiveTopicFilter(null);
                   onChangeAccessFilter(opt.id);
                 }}
-                className={`rounded-full px-3 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                className={`squircle-xs px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                   accessFilter === opt.id
                     ? 'pharol-liquid-btn'
                     : 'text-neutral-600 hover:text-neutral-950 dark:text-neutral-300 dark:hover:text-white'
@@ -191,12 +199,12 @@ export function NewsPageView({
 
       {loading ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 py-4">
-          <div className="lg:col-span-7 h-96 rounded-3xl pharol-liquid-glass p-6 space-y-4 animate-pulse">
+          <div className="lg:col-span-7 h-96 squircle-xl pharol-liquid-glass p-6 space-y-4 animate-pulse">
             <div className="h-52 w-full rounded-2xl bg-neutral-900/10 dark:bg-white/10" />
             <div className="h-6 w-3/4 rounded bg-neutral-900/15 dark:bg-white/15" />
             <div className="h-4 w-5/6 rounded bg-neutral-900/10 dark:bg-white/10" />
           </div>
-          <div className="lg:col-span-5 h-96 rounded-3xl pharol-liquid-glass px-5 py-4 divide-y divide-neutral-900/10 dark:divide-white/10 animate-pulse">
+          <div className="lg:col-span-5 h-96 squircle-xl pharol-liquid-glass px-5 py-4 divide-y divide-neutral-900/10 dark:divide-white/10 animate-pulse">
             {[1, 2, 3, 4].map((n) => (
               <div key={n} className="py-3.5 space-y-2">
                 <div className="h-3 w-1/3 rounded bg-neutral-900/10 dark:bg-white/10" />
@@ -216,12 +224,12 @@ export function NewsPageView({
               </div>
 
               {featuredItem ? (
-                <article className="relative flex-1 rounded-3xl pharol-liquid-glass pharol-liquid-iridescent p-5 sm:p-6 flex flex-col justify-between text-left">
+                <article className="relative flex-1 squircle-xl pharol-liquid-glass pharol-liquid-iridescent p-5 sm:p-6 flex flex-col justify-between text-left">
                   <div>
                     {featuredItem.thumbnail && !failedImages[featuredItem.id] && (
                       <div
                         onClick={() => setActiveReaderArticle(featuredItem)}
-                        className="relative aspect-16/9 w-full overflow-hidden rounded-2xl border border-neutral-900/10 dark:border-white/15 bg-white/30 dark:bg-black/30 mb-4 cursor-pointer group"
+                        className="relative aspect-16/9 w-full overflow-hidden rounded-2xl border border-neutral-900/10 dark:border-white/[0.08] bg-white/30 dark:bg-black/30 mb-4 cursor-pointer group"
                       >
                         <img
                           src={featuredItem.thumbnail}
@@ -268,7 +276,7 @@ export function NewsPageView({
                       )}
                     </div>
 
-                    <h2 className="font-serif text-2xl sm:text-[26px] font-bold tracking-tight text-neutral-950 dark:text-white leading-snug [text-wrap:balance]">
+                    <h2 className="text-2xl sm:text-[26px] font-bold tracking-tight text-neutral-950 dark:text-white leading-snug [text-wrap:balance]">
                       <button
                         type="button"
                         onClick={() => setActiveReaderArticle(featuredItem)}
@@ -283,11 +291,11 @@ export function NewsPageView({
                     </p>
                   </div>
 
-                  <div className="mt-6 pt-4 border-t border-neutral-900/10 dark:border-white/15 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="mt-6 pt-4 border-t border-neutral-900/10 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-3 text-xs">
                     <div className="flex items-center gap-2">
                       <button
                         onClick={() => setActiveReaderArticle(featuredItem)}
-                        className="inline-flex items-center gap-1.5 rounded-full pharol-liquid-btn px-4 py-2 font-medium"
+                        className="inline-flex items-center gap-1.5 squircle-sm pharol-liquid-btn px-4 py-2 font-medium"
                       >
                         <BookOpen className="h-3.5 w-3.5" />
                         <span>Read Article</span>
@@ -295,7 +303,7 @@ export function NewsPageView({
 
                       <button
                         onClick={() => onToggleBookmark(featuredItem)}
-                        className={`inline-flex items-center gap-1 rounded-full px-3.5 py-2 transition-colors ${
+                        className={`inline-flex items-center gap-1 squircle-sm px-3.5 py-2 transition-colors ${
                           isBookmarked(featuredItem.url)
                             ? 'pharol-liquid-btn font-medium'
                             : 'pharol-glass-chip text-neutral-700 dark:text-neutral-200'
@@ -318,7 +326,7 @@ export function NewsPageView({
                   </div>
                 </article>
               ) : (
-                <div className="flex-1 rounded-3xl pharol-liquid-glass p-8 text-center text-xs text-neutral-500 dark:text-neutral-400 flex items-center justify-center">
+                <div className="flex-1 squircle-xl pharol-liquid-glass p-8 text-center text-xs text-neutral-500 dark:text-neutral-400 flex items-center justify-center">
                   No headline story available.
                 </div>
               )}
@@ -334,7 +342,7 @@ export function NewsPageView({
               </div>
 
               <div
-                className="flex-1 max-h-[580px] overflow-y-auto rounded-3xl pharol-liquid-glass px-4 divide-y divide-neutral-900/10 dark:divide-white/12"
+                className="flex-1 max-h-[580px] overflow-y-auto squircle-xl pharol-liquid-glass px-4 divide-y divide-neutral-900/10 dark:divide-white/[0.06]"
                 style={{ scrollbarWidth: 'thin' }}
                 aria-label="Scrollable News List"
               >
@@ -450,7 +458,7 @@ export function NewsPageView({
 
           {/* 3-Column Topic Clusters */}
           {clusters.length > 0 && (
-            <div className="border-t border-neutral-900/10 dark:border-white/15 pt-8 text-left">
+            <div className="border-t border-neutral-900/10 dark:border-white/[0.08] pt-8 text-left">
               <div className="flex items-center justify-between mb-5">
                 <div className="flex items-center gap-2">
                   <Layers className="h-4 w-4 text-neutral-500 dark:text-neutral-400" />
@@ -467,7 +475,7 @@ export function NewsPageView({
                 {clusters.map((cluster) => (
                   <div
                     key={cluster.topic}
-                    className="rounded-3xl pharol-liquid-glass p-5 flex flex-col justify-between"
+                    className="squircle-xl pharol-liquid-glass p-5 flex flex-col justify-between"
                   >
                     <div>
                       <div className="flex items-center justify-between text-xs font-semibold text-neutral-950 dark:text-white pb-3 mb-3 border-b border-neutral-900/10 dark:border-white/12">

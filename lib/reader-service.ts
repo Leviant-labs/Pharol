@@ -1,6 +1,23 @@
 import * as cheerio from 'cheerio';
+import { exaReaderAdapter } from './providers/ai/exa';
+import { firecrawlReaderAdapter } from './providers/ai/firecrawl';
+import { jinaReaderAdapter } from './providers/ai/jina';
+import { keenableReaderAdapter } from './providers/ai/keenable';
+import { parallelReaderAdapter } from './providers/ai/parallel';
+import { tavilyReaderAdapter } from './providers/ai/tavily';
+import { youReaderAdapter } from './providers/ai/you';
+import {
+  decodeGoogleNewsUrl,
+  extractGoogleNewsToken,
+} from './providers/news/gnews-decoder';
+import type { AdapterExecutionContext, ProviderOutcome, ReaderAdapter } from './providers/types';
 import type { ReaderBlock, ReaderContent } from './search-types';
 import { resolveProviderConfig, type ProviderContext } from './provider-config';
+import { loadSearchProfile } from './search/profile';
+import { ARXIV_403_MS, executeWithKeylessFirst } from './search/runtime';
+import { GNewsUrlCache } from './search/storage';
+import { validateFeedUrl } from './search/url-utils';
+import { isCooldownActive, recordCooldown, recordSuccess } from './server-cache';
 import {
   classifySourceAccess,
   decodeHtmlEntities,
@@ -11,6 +28,16 @@ import {
   parseJinaMarkdownToReader,
   parseMcpJsonRpcPayload,
 } from './search-engine';
+
+const READER_ADAPTERS = new Map<string, ReaderAdapter>([
+  ['jina-reader', jinaReaderAdapter],
+  ['keenable', keenableReaderAdapter],
+  ['firecrawl', firecrawlReaderAdapter],
+  ['tavily', tavilyReaderAdapter],
+  ['parallel', parallelReaderAdapter],
+  ['exa', exaReaderAdapter],
+  ['you', youReaderAdapter],
+]);
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
@@ -25,29 +52,88 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutM
   }
 }
 
+async function fetchPublicWithRedirects(
+  initialUrl: string,
+  options: RequestInit = {},
+  timeoutMs = 5000,
+  maxRedirects = 5
+): Promise<{ res: Response; finalUrl: string }> {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (!validateFeedUrl(currentUrl)) {
+      throw new ReaderError(
+        'invalid_url',
+        'Reader requires a public HTTP(S) URL without embedded credentials'
+      );
+    }
+    const res = await fetchWithTimeout(
+      currentUrl,
+      { ...options, redirect: 'manual' },
+      timeoutMs
+    );
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location || hop === maxRedirects) {
+        return { res, finalUrl: currentUrl };
+      }
+      const nextUrl = new URL(location, currentUrl).toString();
+      if (!validateFeedUrl(nextUrl)) {
+        throw new ReaderError(
+          'invalid_url',
+          'Resolved redirect target must be a public HTTP(S) URL'
+        );
+      }
+      currentUrl = nextUrl;
+      continue;
+    }
+    return { res, finalUrl: res.url && validateFeedUrl(res.url) ? res.url : currentUrl };
+  }
+  throw new ReaderError('unavailable', 'Too many redirects');
+}
+
 /**
- * Unwrap Bing or Google News redirect wrappers if present
+ * Unwrap Bing or Google News redirect wrappers (`GNewsUrlCache` + `Fbv4je` RPC + HTML fallback)
  */
 async function resolveTargetUrl(rawUrl: string): Promise<string> {
   const unwrapped = extractBingTargetUrl(rawUrl);
   if (unwrapped !== rawUrl) return unwrapped;
 
-  if (rawUrl.includes('news.google.com/')) {
+  let isGoogleNewsHost = false;
+  try {
+    isGoogleNewsHost = new URL(rawUrl).hostname.toLowerCase() === 'news.google.com';
+  } catch {
+    return rawUrl;
+  }
+
+  if (isGoogleNewsHost) {
+    const token = extractGoogleNewsToken(rawUrl);
+    const cache = new GNewsUrlCache();
+    if (token) {
+      const cached = await cache.get(token);
+      if (cached) return cached;
+      const decoded = await decodeGoogleNewsUrl(rawUrl);
+      if (decoded) {
+        await cache.setMany({ [token]: decoded });
+        return decoded;
+      }
+    }
+
     try {
-      const res = await fetchWithTimeout(
+      const { res, finalUrl } = await fetchPublicWithRedirects(
         rawUrl,
-        { redirect: 'follow', headers: { 'User-Agent': BROWSER_UA } },
+        { headers: { 'User-Agent': BROWSER_UA } },
         4000
       );
-      if (res.url && !res.url.includes('news.google.com/')) {
-        return res.url;
+      if (finalUrl && !finalUrl.includes('news.google.com/')) {
+        return finalUrl;
       }
       const html = await res.text();
       const canonical = html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i)?.[1];
-      if (canonical && !canonical.includes('news.google.com/')) return canonical;
+      if (canonical && !canonical.includes('news.google.com/') && validateFeedUrl(canonical)) return canonical;
       const dataUrl = html.match(/data-n-au=["']([^"']+)["']/i)?.[1];
-      if (dataUrl && dataUrl.startsWith('http')) return dataUrl;
-    } catch {
+      if (dataUrl && dataUrl.startsWith('http') && validateFeedUrl(dataUrl)) return dataUrl;
+    } catch (err) {
+      if (err instanceof ReaderError && err.code === 'invalid_url') throw err;
       // continue with original
     }
   }
@@ -122,132 +208,21 @@ async function tryWikipediaReader(targetUrl: string): Promise<ReaderContent | nu
 }
 
 /**
- * Tier 4B: Firecrawl v2 Scrape fallback (with optional API key)
- */
-async function tryFirecrawlReader(resolvedUrl: string, key?: string): Promise<ReaderContent | null> {
-  try {
-    const res = await fetchWithTimeout(
-      'https://api.firecrawl.dev/v2/scrape',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(key ? { Authorization: `Bearer ${key}` } : {}),
-        },
-        body: JSON.stringify({ url: resolvedUrl, formats: ['markdown'], onlyMainContent: true }),
-      },
-      7000
-    );
-    if (!res.ok) return null;
-    const json = await res.json();
-    const md: string = json?.data?.markdown || '';
-    if (!md || md.length < 200) return null;
-
-    const parsed = parseJinaMarkdownToReader(`Markdown Content:\n${md}`, resolvedUrl);
-    if (parsed.paragraphs.length === 0) return null;
-
-    const meta = json?.data?.metadata || {};
-    const words = parsed.paragraphs.join(' ').split(/\s+/).length;
-    return {
-      url: resolvedUrl,
-      resolvedUrl,
-      title: meta.title || parsed.title || extractDomain(resolvedUrl),
-      publishedTime: meta.publishedTime || parsed.publishedTime,
-      siteName: meta.ogSiteName || extractDomain(resolvedUrl),
-      heroImage: meta.ogImage || parsed.heroImage,
-      paragraphs: parsed.paragraphs,
-      blocks: parsed.blocks,
-      readingTimeMinutes: Math.max(1, Math.round(words / 210)),
-      type: 'article',
-      extractor: 'firecrawl',
-      isFallback: false,
-    };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Tier 4C: Keenable MCP Page Reader fallback
- */
-async function tryKeenableReader(resolvedUrl: string, key?: string): Promise<ReaderContent | null> {
-  try {
-    const res = await fetchWithTimeout(
-      key
-        ? 'https://api.keenable.ai/mcp'
-        : 'https://api.keenable.ai/mcp-public',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json, text/event-stream',
-          ...(key ? { 'X-API-Key': key } : {}),
-        },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'tools/call',
-          params: {
-            name: 'fetch_page_content',
-            arguments: { url: resolvedUrl, output_format: 'json' },
-          },
-        }),
-      },
-      6500
-    );
-    if (!res.ok) return null;
-    const raw = await res.text();
-    const inner = parseMcpJsonRpcPayload(raw);
-    if (!inner) return null;
-
-    let md = inner;
-    let title: string | undefined;
-    let publishedTime: string | undefined;
-    if (inner.trim().startsWith('{')) {
-      try {
-        const obj = JSON.parse(inner);
-        md = obj.content || obj.markdown || obj.text || '';
-        title = obj.title;
-        publishedTime = obj.published_at;
-      } catch {
-        // treat as markdown text
-      }
-    }
-    if (!md || md.length < 200) return null;
-
-    const parsed = parseJinaMarkdownToReader(`Markdown Content:\n${md}`, resolvedUrl);
-    if (parsed.paragraphs.length === 0) return null;
-
-    const words = parsed.paragraphs.join(' ').split(/\s+/).length;
-    return {
-      url: resolvedUrl,
-      resolvedUrl,
-      title: title || parsed.title || extractDomain(resolvedUrl),
-      publishedTime: publishedTime || parsed.publishedTime,
-      siteName: extractDomain(resolvedUrl),
-      heroImage: parsed.heroImage,
-      paragraphs: parsed.paragraphs,
-      blocks: parsed.blocks,
-      readingTimeMinutes: Math.max(1, Math.round(words / 210)),
-      type: 'article',
-      extractor: 'keenable',
-      isFallback: false,
-    };
-  } catch {
-    return null;
-  }
-}
-
-/**
  * arXiv specialized full abstract & metadata extractor
  */
 async function tryArxivReader(targetUrl: string): Promise<ReaderContent | null> {
   const match = targetUrl.match(/arxiv\.org\/(?:abs|pdf)\/([0-9.]+(?:v\d+)?)/i);
   if (!match) return null;
+  if (isCooldownActive('arxiv', 'keyless')) return null;
   const arxivId = match[1];
   try {
     const res = await fetchWithTimeout(`https://export.arxiv.org/api/query?id_list=${encodeURIComponent(arxivId)}`, {}, 4500);
+    if (res.status === 403 || res.status === 429) {
+      recordCooldown('arxiv', 'keyless', ARXIV_403_MS, { reason: `HTTP ${res.status}` });
+      return null;
+    }
     if (!res.ok) return null;
+    recordSuccess('arxiv', 'keyless');
     const xml = await res.text();
     const $ = cheerio.load(xml, { xmlMode: true });
     const entry = $('entry').first();
@@ -591,62 +566,100 @@ function extractFromHtml(html: string, resolvedUrl: string): ReaderContent {
   };
 }
 
-/**
- * Tier 3: Keyless Jina Reader (`r.jina.ai`) fallback when direct fetch is blocked or JS-only
- */
-async function tryJinaReader(resolvedUrl: string): Promise<ReaderContent | null> {
-  try {
-    const res = await fetchWithTimeout(
-      `https://r.jina.ai/${resolvedUrl}`,
-      {
-        headers: {
-          Accept: 'text/plain',
-          'User-Agent': 'SearXMinimal-Reader/1.0',
-        },
-      },
-      7500
-    );
-    if (!res.ok) return null;
-    const md = await res.text();
-    if (!md || md.length < 200) return null;
-
-    const parsed = parseJinaMarkdownToReader(md, resolvedUrl);
-    if (parsed.paragraphs.length === 0) return null;
-
-    const words = parsed.paragraphs.join(' ').split(/\s+/).length;
-    return {
-      url: resolvedUrl,
-      resolvedUrl,
-      title: parsed.title || extractDomain(resolvedUrl),
-      publishedTime: parsed.publishedTime,
-      siteName: extractDomain(resolvedUrl),
-      heroImage: parsed.heroImage,
-      paragraphs: parsed.paragraphs,
-      blocks: parsed.blocks,
-      readingTimeMinutes: Math.max(1, Math.round(words / 210)),
-      type: 'article',
-      extractor: 'jina-reader',
-      isFallback: false,
-    };
-  } catch {
-    return null;
-  }
-}
-
 export class ReaderError extends Error {
-  constructor(public readonly code: 'missing_url' | 'unavailable', message: string) {
+  constructor(public readonly code: 'missing_url' | 'invalid_url' | 'unavailable', message: string) {
     super(message);
     this.name = 'ReaderError';
   }
 }
 
+/**
+ * Formats extracted `ReaderContent` as clean Markdown with headings, quotes, code fences, and lists.
+ */
+export function renderReaderMarkdown(content: ReaderContent): string {
+  const parts: string[] = [];
+  if (content.title) {
+    parts.push(`# ${content.title}`);
+  }
+
+  const meta: string[] = [];
+  if (content.siteName) meta.push(content.siteName);
+  if (content.byline) meta.push(content.byline);
+  if (content.publishedTime) meta.push(content.publishedTime);
+  if (content.resolvedUrl || content.url) meta.push(content.resolvedUrl || content.url);
+  if (meta.length > 0) {
+    parts.push(`_${meta.join(' · ')}_`);
+  }
+
+  if (content.blocks && content.blocks.length > 0) {
+    for (const block of content.blocks) {
+      if (block.type === 'h2') {
+        parts.push(`## ${block.text}`);
+      } else if (block.type === 'h3') {
+        parts.push(`### ${block.text}`);
+      } else if (block.type === 'quote') {
+        parts.push(
+          block.text
+            .split('\n')
+            .map((line) => `> ${line}`)
+            .join('\n')
+        );
+      } else if (block.type === 'code') {
+        parts.push(`\`\`\`\n${block.text}\n\`\`\``);
+      } else if (block.type === 'ul') {
+        const items = block.items && block.items.length > 0 ? block.items : [block.text];
+        parts.push(items.map((item) => `- ${item}`).join('\n'));
+      } else if (block.text) {
+        parts.push(block.text);
+      }
+    }
+  } else {
+    for (const paragraph of content.paragraphs) {
+      if (paragraph) parts.push(paragraph);
+    }
+  }
+
+  return parts.join('\n\n').trim();
+}
+
+function classifyCloudflareOrChallenge(status: number, headers: Headers, rawHtml: string): boolean {
+  const cfMitigated = (headers.get('cf-mitigated') || '').toLowerCase();
+  if (cfMitigated === 'challenge') return true;
+  if (status === 403 || status === 503) {
+    if (
+      /cf-browser-verification|just a moment|attention required|challenge-platform|__cf_chl_/i.test(
+        rawHtml
+      ) ||
+      status === 503 ||
+      (status === 403 && rawHtml.length < 25_000)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function readWebpage(url: string, context: ProviderContext = {}): Promise<ReaderContent> {
   const rawUrl = url.trim();
   if (!rawUrl) throw new ReaderError('missing_url', 'Missing target URL');
+  const safeInitialUrl = validateFeedUrl(rawUrl);
+  if (!safeInitialUrl) {
+    throw new ReaderError(
+      'invalid_url',
+      'Reader requires a public HTTP(S) URL without embedded credentials'
+    );
+  }
   const providers = resolveProviderConfig(context);
+  const profile = await loadSearchProfile();
 
   try {
-    const targetUrl = await resolveTargetUrl(rawUrl);
+    const targetUrl = await resolveTargetUrl(safeInitialUrl);
+    if (!validateFeedUrl(targetUrl)) {
+      throw new ReaderError(
+        'invalid_url',
+        'Resolved redirect target must be a public HTTP(S) URL'
+      );
+    }
     const parsedTarget = new URL(targetUrl);
     const domain = parsedTarget.hostname.replace(/^www\./, '');
 
@@ -713,7 +726,7 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
       };
     }
 
-    // 2. Specialized Clean APIs (Wikipedia, arXiv, GitHub, DeepWiki)
+    // 2. Specialized Open APIs (Wikipedia, arXiv, GitHub, DeepWiki)
     const wikiRes = await tryWikipediaReader(targetUrl);
     if (wikiRes) return wikiRes;
 
@@ -726,14 +739,16 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
     const ghRes = await tryGitHubReader(targetUrl);
     if (ghRes) return ghRes;
 
-    // 3. Direct HTML Fetch + Smart Readability Extraction
+    // 3. Direct HTML Fetch + Raw Cloudflare / SPA Classification BEFORE extractFromHtml strips <noscript>
     const initialAccess = classifySourceAccess(targetUrl);
     let directResult: ReaderContent | null = null;
     let isSchemaSubscription = false;
     let httpStatus = 0;
+    let hasCloudflareChallenge = false;
+    let hasNoscriptOrSpaShell = false;
 
     try {
-      const res = await fetchWithTimeout(
+      const { res, finalUrl } = await fetchPublicWithRedirects(
         targetUrl,
         {
           headers: {
@@ -751,23 +766,35 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
         if (contentType.includes('application/pdf')) {
           return {
             url: rawUrl,
-            resolvedUrl: targetUrl,
+            resolvedUrl: finalUrl,
             title: 'Document PDF',
             siteName: domain,
             type: 'pdf',
-            pdfUrl: targetUrl,
+            pdfUrl: finalUrl,
             paragraphs: ['PDF stream ready for download or viewing.'],
             readingTimeMinutes: 5,
             accessType: initialAccess,
           };
         }
 
-        const html = await res.text();
-        isSchemaSubscription = hasSubscriptionJsonLd(html);
-        directResult = extractFromHtml(html, res.url || targetUrl);
+        const rawHtml = (await res.text()).slice(0, 512 * 1024);
+        hasNoscriptOrSpaShell =
+          /<noscript\b/i.test(rawHtml) ||
+          /id=["'](?:root|app|__next)["']/i.test(rawHtml);
+        isSchemaSubscription = hasSubscriptionJsonLd(rawHtml);
+        hasCloudflareChallenge = classifyCloudflareOrChallenge(res.status, res.headers, rawHtml);
+        directResult = extractFromHtml(rawHtml, finalUrl);
+      } else if (res.status === 403 || res.status === 503) {
+        const rawErrorHtml = (await res.text()).slice(0, 128 * 1024);
+        hasCloudflareChallenge = classifyCloudflareOrChallenge(
+          res.status,
+          res.headers,
+          rawErrorHtml
+        );
       }
-    } catch {
-      // Fall through cleanly
+    } catch (err) {
+      if (err instanceof ReaderError && err.code === 'invalid_url') throw err;
+      // Fall through cleanly to failure-aware external extractors
     }
 
     const detectedAccess =
@@ -784,7 +811,10 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
     }
 
     // Do not route subscription-gated articles through external extraction; return transparent notice
-    if (detectedAccess === 'subscription' && (httpStatus === 401 || httpStatus === 402 || httpStatus === 403 || totalDirectChars < 350)) {
+    if (
+      detectedAccess === 'subscription' &&
+      (httpStatus === 401 || httpStatus === 402 || httpStatus === 403 || totalDirectChars < 350)
+    ) {
       return {
         url: rawUrl,
         resolvedUrl: targetUrl,
@@ -806,11 +836,42 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
       };
     }
 
-    // 4. Jina Reader + Firecrawl Keyless + Keenable Public Reader Fallbacks (for open JS-rendered SPAs or thin HTML)
+    // 4. Failure-aware external extraction via shared CooldownLedger & keyless-first scheduler
+    const isCfOrJsSpa =
+      hasCloudflareChallenge || (totalDirectChars < 350 && hasNoscriptOrSpaShell);
+    const tier1Chain = isCfOrJsSpa
+      ? profile.reader.jsCloudflareChain
+      : profile.reader.standardChain;
+
+    const runResult = await executeWithKeylessFirst<ReaderContent | null>(
+      tier1Chain,
+      profile.reader.tier2Chain,
+      profile.reader.strategy,
+      {
+        category: 'all',
+        timeRange: 'all',
+        region: 'global',
+        page: 1,
+        timeoutMs: 7_500,
+      },
+      async (providerId, attemptCtx): Promise<ProviderOutcome<ReaderContent | null>> => {
+        const adapter = READER_ADAPTERS.get(providerId);
+        if (!adapter) {
+          return { status: 'unsupported', data: null, tier: attemptCtx.tier };
+        }
+        return adapter.extract(targetUrl, attemptCtx);
+      },
+      {
+        providerConfig: providers,
+        slotDeadlineMs: 12_000,
+        maxTier1Attempts: tier1Chain.length,
+        maxTier2Attempts: 2,
+      }
+    );
+
     const externalReader =
-      (await tryJinaReader(targetUrl)) ||
-      (await tryFirecrawlReader(targetUrl, providers.firecrawlApiKey)) ||
-      (await tryKeenableReader(targetUrl, providers.keenableApiKey));
+      runResult.outcome?.status === 'ok' ? runResult.outcome.data : null;
+
     if (externalReader) {
       if (directResult?.heroImage && !externalReader.heroImage) {
         externalReader.heroImage = directResult.heroImage;
@@ -854,7 +915,8 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
       accessBlocked: true,
       isFallback: true,
     };
-  } catch {
+  } catch (err) {
+    if (err instanceof ReaderError) throw err;
     throw new ReaderError('unavailable', 'Unable to render readable content');
   }
 }
