@@ -188,11 +188,20 @@ test('providerOrigin and sameOrigin enforce scoped requireLoopbackFallback when 
   }
 });
 
-test('hasProxyForwardingHeaders detects every proxy forwarding header', () => {
+test('hasProxyForwardingHeaders detects external proxy headers while allowing Next.js loopback defaults', () => {
   const plain = new NextRequest('http://127.0.0.1:3000/api/providers', {
     headers: { Host: '127.0.0.1:3000', Origin: 'http://127.0.0.1:3000' },
   });
   assert.equal(hasProxyForwardingHeaders(plain), false);
+  const nextLoopback = new NextRequest('http://localhost:3000/api/providers', {
+    headers: {
+      Host: 'localhost:3000',
+      Origin: 'http://localhost:3000',
+      'x-forwarded-for': '::1',
+      'x-forwarded-host': 'localhost:3000',
+    },
+  });
+  assert.equal(hasProxyForwardingHeaders(nextLoopback), false);
   for (const header of ['x-forwarded-host', 'x-forwarded-for', 'forwarded', 'cf-connecting-ip']) {
     const proxied = new NextRequest('http://127.0.0.1:3000/api/providers', {
       headers: { Host: '127.0.0.1:3000', Origin: 'http://127.0.0.1:3000', [header]: '203.0.113.7' },

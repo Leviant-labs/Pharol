@@ -45,13 +45,52 @@ export function patchProviders(
   });
 }
 
+const LOOPBACK_CLIENT_IPS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
+function extractHostname(hostHeader: string): string {
+  const trimmed = hostHeader.trim().toLowerCase();
+  if (trimmed.startsWith('[')) {
+    const closeIdx = trimmed.indexOf(']');
+    return closeIdx > 0 ? trimmed.slice(0, closeIdx + 1) : trimmed;
+  }
+  const colonIdx = trimmed.indexOf(':');
+  return colonIdx > 0 ? trimmed.slice(0, colonIdx) : trimmed;
+}
+
 export function hasProxyForwardingHeaders(req: Request): boolean {
-  return ['x-forwarded-host', 'x-forwarded-for', 'forwarded', 'cf-connecting-ip'].some(
-    (name) => {
-      const value = req.headers.get(name);
-      return value !== null && value.trim().length > 0;
+  // Always treat explicit reverse-proxy identity headers as proxied.
+  for (const name of ['forwarded', 'cf-connecting-ip']) {
+    const value = req.headers.get(name);
+    if (value !== null && value.trim().length > 0) {
+      return true;
     }
-  );
+  }
+
+  // Next.js itself attaches loopback x-forwarded-for / x-forwarded-host on local requests.
+  // Only treat them as external proxy forwarding when they carry a non-loopback address/host.
+  const xff = req.headers.get('x-forwarded-for');
+  if (xff !== null && xff.trim().length > 0) {
+    const hops = xff
+      .split(',')
+      .map((entry) => entry.trim().toLowerCase())
+      .filter(Boolean);
+    if (hops.some((ip) => !LOOPBACK_CLIENT_IPS.has(ip))) {
+      return true;
+    }
+  }
+
+  const xfh = req.headers.get('x-forwarded-host');
+  if (xfh !== null && xfh.trim().length > 0) {
+    const hosts = xfh
+      .split(',')
+      .map((entry) => extractHostname(entry))
+      .filter(Boolean);
+    if (hosts.some((host) => !LOOPBACK_HOSTNAMES.has(host))) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 export function isLocalVaultEnabledForHttp(req: Request): boolean {
