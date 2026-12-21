@@ -8,7 +8,11 @@ import {
 import { runPaperTool } from './paper-tools';
 import type { ProviderContext } from './provider-config';
 import { getCapabilitiesEnvMap } from './providers/manifest';
-import { readWebpage, ReaderError, renderReaderMarkdown } from './reader-service';
+import {
+  formatReaderOutput,
+  readWebpage,
+  ReaderError,
+} from './reader-service';
 import { BANG_SHORTCUTS } from './search-engine';
 import { loadSearchProfile, resetSearchProfile, saveSearchProfile } from './search/profile';
 import {
@@ -223,19 +227,36 @@ async function handlePharolSearch(args: Record<string, unknown>, ctx: McpExecuti
     region,
     newsTopic,
     newsAccess,
+    includeSyntheticFallbacks: false,
     acceptLanguage: ctx.acceptLanguage,
     policyOverrides: parsedOverrides.overrides,
     ...ctx.providerContext,
   });
 
+  const parsedSummary = {
+    cleanQuery: searchData.parsedQuery.cleanQuery,
+    timeRange: searchData.parsedQuery.timeRange ?? timeRange,
+    region: searchData.parsedQuery.regionOverride ?? region,
+    ...(searchData.parsedQuery.bang ? { bang: searchData.parsedQuery.bang.bang } : {}),
+    ...(searchData.parsedQuery.exactPhrases.length > 0
+      ? { exactPhrases: searchData.parsedQuery.exactPhrases }
+      : {}),
+    ...(searchData.parsedQuery.newsTopic ? { newsTopic: searchData.parsedQuery.newsTopic } : {}),
+    ...(searchData.parsedQuery.newsAccess ? { newsAccess: searchData.parsedQuery.newsAccess } : {}),
+  };
+
   return {
     result: asTextResult({
       query: searchData.query,
+      parsedQuery: parsedSummary,
       category: searchData.category,
       totalResults: searchData.totalResults,
       timeTakenMs: searchData.timeTakenMs,
       enginesUsed: searchData.enginesUsed,
       engineHealth: searchData.engineHealth,
+      ...(searchData.warnings && searchData.warnings.length > 0
+        ? { warnings: searchData.warnings }
+        : {}),
       knowledgeBox: searchData.knowledgeBox || null,
       conceptOverview: searchData.conceptOverview || null,
       instantAnswer: searchData.instantAnswer || null,
@@ -258,30 +279,113 @@ async function handlePharolSearch(args: Record<string, unknown>, ctx: McpExecuti
 }
 
 async function handlePharolRead(args: Record<string, unknown>, ctx: McpExecutionContext) {
-  const url = typeof args.url === 'string' ? args.url.trim() : '';
-  if (!url) {
-    return { error: { code: -32602, message: 'Invalid params: url is required' } };
+  const singleUrl = typeof args.url === 'string' ? args.url.trim() : '';
+  const hasBatch = args.urls !== undefined;
+  let urls: string[] = [];
+
+  if (hasBatch) {
+    if (
+      !Array.isArray(args.urls) ||
+      args.urls.length === 0 ||
+      args.urls.length > 5 ||
+      args.urls.some((item) => typeof item !== 'string' || !item.trim())
+    ) {
+      return {
+        error: {
+          code: -32602,
+          message: 'Invalid params: urls must be an array of 1 to 5 non-empty URL strings',
+        },
+      };
+    }
+    urls = args.urls.map((item) => item.trim());
+  } else if (singleUrl) {
+    urls = [singleUrl];
+  } else {
+    return {
+      error: {
+        code: -32602,
+        message: 'Invalid params: provide either url or urls (1 to 5 public HTTP(S) URLs)',
+      },
+    };
   }
+
   const format = typeof args.format === 'string' ? args.format.trim().toLowerCase() : 'markdown';
   if (format !== 'markdown' && format !== 'text' && format !== 'json') {
     return { error: { code: -32602, message: 'Invalid params: format must be markdown, text, or json' } };
   }
 
-  try {
-    const content = await readWebpage(url, ctx.providerContext);
-    if (format === 'json') {
-      return { result: asTextResult(content) };
-    }
-    if (format === 'text') {
-      return { result: asTextResult([content.title, ...content.paragraphs].filter(Boolean).join('\n\n')) };
-    }
-    return { result: asTextResult(renderReaderMarkdown(content)) };
-  } catch (err) {
-    if (err instanceof ReaderError && (err.code === 'missing_url' || err.code === 'invalid_url')) {
-      return { error: { code: -32602, message: err.message } };
-    }
-    throw err;
+  const maxChars = clampInt(args.maxChars, 16_000, 500, 100_000);
+  if (maxChars === null) {
+    return {
+      error: {
+        code: -32602,
+        message: 'Invalid params: maxChars must be an integer from 500 to 100000',
+      },
+    };
   }
+
+  const offset = clampInt(args.offset, 0, 0, 10_000_000);
+  if (offset === null) {
+    return {
+      error: {
+        code: -32602,
+        message: 'Invalid params: offset must be a non-negative integer',
+      },
+    };
+  }
+
+  if (!hasBatch) {
+    try {
+      const content = await readWebpage(urls[0], ctx.providerContext);
+      const formatted = formatReaderOutput(content, {
+        format,
+        maxChars: format === 'json' ? undefined : maxChars,
+        offset: format === 'json' ? undefined : offset,
+        includeMetaHeader: format === 'markdown',
+      });
+      return { result: asTextResult(formatted.text) };
+    } catch (err) {
+      if (err instanceof ReaderError && (err.code === 'missing_url' || err.code === 'invalid_url')) {
+        return { error: { code: -32602, message: err.message } };
+      }
+      throw err;
+    }
+  }
+
+  const settled = await Promise.allSettled(
+    urls.map(async (targetUrl) => {
+      const content = await readWebpage(targetUrl, ctx.providerContext);
+      const formatted = formatReaderOutput(content, {
+        format,
+        maxChars: format === 'json' ? undefined : maxChars,
+        offset: format === 'json' ? undefined : offset,
+        includeMetaHeader: format === 'markdown',
+      });
+      return {
+        url: targetUrl,
+        ok: true as const,
+        extractor: content.extractor || 'direct',
+        accessType: content.accessType || 'unknown',
+        accessBlocked: Boolean(content.accessBlocked),
+        totalChars: formatted.totalChars,
+        truncated: formatted.truncated,
+        ...(formatted.nextOffset !== undefined ? { nextOffset: formatted.nextOffset } : {}),
+        ...(format === 'json' ? { content } : { text: formatted.text }),
+      };
+    })
+  );
+
+  const items = settled.map((entry, idx) => {
+    if (entry.status === 'fulfilled') return entry.value;
+    const rawMsg = entry.reason instanceof Error ? entry.reason.message : 'Unable to read URL';
+    return {
+      url: urls[idx],
+      ok: false as const,
+      error: scrubMessage(rawMsg, ctx),
+    };
+  });
+
+  return { result: asTextResult({ count: items.length, items }) };
 }
 
 async function handlePharolPaper(args: Record<string, unknown>, ctx: McpExecutionContext) {

@@ -40,7 +40,7 @@ export const SEARX_MCP_TOOLS: McpToolDefinition[] = [
     name: 'pharol_search',
     title: 'Pharol Search (Web, News, Code, Science, Media & Instant)',
     description:
-      'Unified privacy-focused metasearch mirroring the Pharol CLI. Supports inline !bangs (!news, !gh, !docs, !deepwiki, !pkg, !so, !hn, !paper, !arxiv, !dataset, !img, !vid, !wiki) and inline modifiers (from:today|week|month|year|all, in:portugal|us|uk|..., access:free|open-wire|all, topic:top|technology|science|business, site:, filetype:, intitle:, "exact", -exclude). Set mode="suggest" for autocomplete or mode="weather" for forecasts.',
+      'Unified privacy-focused metasearch mirroring the Pharol CLI. Supports inline !bangs (!news, !gh, !docs, !deepwiki, !pkg, !so, !hn, !paper, !arxiv, !dataset, !img, !vid, !wiki) and inline modifiers (from:today|week|month|year|all, in:portugal|us|uk|..., access:free|open-wire|all, topic:top|technology|science|business, site:, filetype:, intitle:, "exact", -exclude). Returns compact parsedQuery and warnings alongside results. Set mode="suggest" for autocomplete or mode="weather" for forecasts.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -133,21 +133,38 @@ export const SEARX_MCP_TOOLS: McpToolDefinition[] = [
     name: 'pharol_read',
     title: 'Pharol Webpage & Document Reader',
     description:
-      'Extract clean readable content from a public HTTP(S) URL (articles, Wikipedia, arXiv, GitHub, DeepWiki, Google News links) using direct extraction and keyless-first fallbacks. Rejects non-public/private/loopback URLs and embedded credentials.',
+      'Extract clean readable content from one public HTTP(S) URL (`url`) or a parallel batch (`urls`, up to 5) using direct extraction and keyless-first fallbacks. Supports `maxChars` (default 16000) and `offset` pagination, returning YAML frontmatter with extractor/access/truncation metadata in markdown mode. Rejects non-public/private/loopback URLs and embedded credentials.',
     inputSchema: {
       type: 'object',
       properties: {
         url: {
           type: 'string',
-          description: 'Public HTTP(S) URL to extract (no embedded credentials or private/loopback hosts).',
+          description: 'Single public HTTP(S) URL to extract (no embedded credentials or private/loopback hosts).',
+        },
+        urls: {
+          type: 'array',
+          items: { type: 'string' },
+          minItems: 1,
+          maxItems: 5,
+          description: 'Optional batch of 1 to 5 public HTTP(S) URLs to read in parallel.',
         },
         format: {
           type: 'string',
           enum: ['markdown', 'text', 'json'],
-          description: 'Output format: "markdown" (default), "text", or structured "json".',
+          description: 'Output format: "markdown" (default, includes YAML metadata frontmatter), "text", or structured "json".',
+        },
+        maxChars: {
+          type: 'integer',
+          minimum: 500,
+          maximum: 100000,
+          description: 'Maximum body characters to return per page for markdown/text output (default: 16000).',
+        },
+        offset: {
+          type: 'integer',
+          minimum: 0,
+          description: 'Character offset for paginating long articles (default: 0).',
         },
       },
-      required: ['url'],
     },
     annotations: {
       readOnlyHint: true,

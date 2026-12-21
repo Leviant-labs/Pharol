@@ -60,30 +60,53 @@ export const CATEGORY_ENGINE_WEIGHTS: Partial<Record<SearchCategory, Record<stri
   },
 };
 
+const TRACKING_PARAMS = new Set([
+  'share',
+  'st_source',
+  'oc',
+  'action',
+  'si',
+  'mc_cid',
+  'mc_eid',
+  'igshid',
+  'ref_src',
+  'ref_url',
+  'fbclid',
+  'gclid',
+  'msclkid',
+  'ref',
+  'source',
+  'spm',
+  'ocid',
+  'ncid',
+]);
+
 export function normalizeUrl(urlStr: string): string {
   try {
     const parsed = new URL(urlStr);
     parsed.hash = '';
     parsed.hostname = parsed.hostname.replace(/^www\./, '').toLowerCase();
 
-    const trackingParams = [
-      'utm_source',
-      'utm_medium',
-      'utm_campaign',
-      'utm_term',
-      'utm_content',
-      'fbclid',
-      'gclid',
-      'msclkid',
-      'ref',
-      'source',
-      'spm',
-      'ocid',
-      'ncid',
-    ];
+    for (const key of Array.from(parsed.searchParams.keys())) {
+      const lowerKey = key.toLowerCase();
+      if (lowerKey.startsWith('utm_') || TRACKING_PARAMS.has(lowerKey)) {
+        parsed.searchParams.delete(key);
+      }
+    }
 
-    for (const param of trackingParams) {
-      parsed.searchParams.delete(param);
+    // Canonicalize Wikipedia article URLs so `%20`/space titles dedupe with `_` titles,
+    // and a bare `wikipedia.org` host resolves to the default `en.wikipedia.org`.
+    if (parsed.hostname === 'wikipedia.org' || parsed.hostname.endsWith('.wikipedia.org')) {
+      if (parsed.hostname === 'wikipedia.org') {
+        parsed.hostname = 'en.wikipedia.org';
+      }
+      if (parsed.pathname.startsWith('/wiki/')) {
+        try {
+          parsed.pathname = decodeURIComponent(parsed.pathname).replace(/ /g, '_');
+        } catch {
+          parsed.pathname = parsed.pathname.replace(/%20/gi, '_').replace(/ /g, '_');
+        }
+      }
     }
 
     let normalized = parsed.toString();

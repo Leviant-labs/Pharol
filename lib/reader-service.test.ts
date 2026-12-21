@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readWebpage } from './reader-service';
+import { formatReaderOutput, readWebpage } from './reader-service';
+import { markdownToReaderContent, stripProviderPreamble } from './providers/ai/reader-helper';
 import { clearSearchCache, isCooldownActive } from './server-cache';
 import { saveSearchProfile } from './search/profile';
 import { DEFAULT_SEARCH_PROFILE } from './search/profile-schema';
@@ -235,5 +236,71 @@ describe('reader-service (Phase 3 keyless-first & classification)', () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  it('strips Keenable session/id preambles, Jina header blocks, and boilerplate lines', () => {
+    const raw = [
+      'session_id: ks_abc123def456',
+      'id: fch_sample-token-here',
+      'Title: Clean Headline',
+      'URL Source: https://example.org/story',
+      'Final URL: https://example.org/story',
+      'Published Time: 2026-08-01T12:00:00Z',
+      'Markdown Content:',
+      'Share on Make us preferred on Google',
+      'Subscribe to Daily News newsletter for analysis you will not find anywhere else.',
+      'A subscription is required to read this story.',
+      'Actual investigative reporting paragraph with plenty of real detail and context so that normalization retains the true body cleanly without leaking wrapper metadata.',
+      'Second substantive paragraph verifying clean body extraction with zero preamble duplication and accurate subscription detection.',
+    ].join('\n\n');
+
+    const stripped = stripProviderPreamble(raw);
+    assert.equal(stripped.extractedTitle, 'Clean Headline');
+    assert.equal(stripped.extractedPublishedTime, '2026-08-01T12:00:00Z');
+    assert.equal(stripped.subscriptionDetected, true);
+    assert.doesNotMatch(stripped.cleaned, /session_id:|fch_|URL Source:|Final URL:/i);
+
+    const content = markdownToReaderContent(raw, 'https://example.org/story', 'keenable');
+    assert.ok(content);
+    assert.equal(content.title, 'Clean Headline');
+    assert.equal(content.publishedTime, '2026-08-01T12:00:00Z');
+    assert.equal(content.accessType, 'subscription');
+    const joined = content.paragraphs.join('\n');
+    assert.doesNotMatch(joined, /session_id:|fch_|URL Source:|Final URL:|Share on Make us preferred|Subscribe to Daily News/i);
+    assert.match(joined, /Actual investigative reporting paragraph/);
+  });
+
+  it('formatReaderOutput paginates with maxChars/offset and emits YAML frontmatter metadata', () => {
+    const sample = {
+      url: 'https://example.org/long',
+      resolvedUrl: 'https://example.org/long',
+      title: 'Long Piece',
+      paragraphs: ['A'.repeat(200), 'B'.repeat(200)],
+      readingTimeMinutes: 2,
+      type: 'article' as const,
+      extractor: 'direct' as const,
+      accessType: 'open' as const,
+      accessBlocked: false,
+    };
+
+    const page1 = formatReaderOutput(sample, {
+      format: 'markdown',
+      maxChars: 120,
+      offset: 0,
+      includeMetaHeader: true,
+    });
+    assert.equal(page1.truncated, true);
+    assert.equal(page1.nextOffset, 120);
+    assert.match(page1.text, /^---\nurl: https:\/\/example\.org\/long\nextractor: direct\naccess: open\naccessBlocked: false\nchars: \d+\ntruncated: true\nnextOffset: 120\n---/);
+
+    const page2 = formatReaderOutput(sample, {
+      format: 'markdown',
+      maxChars: 500,
+      offset: 120,
+      includeMetaHeader: true,
+    });
+    assert.equal(page2.truncated, false);
+    assert.equal(page2.nextOffset, undefined);
+    assert.match(page2.text, /truncated: false/);
   });
 });

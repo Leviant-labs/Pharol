@@ -133,3 +133,21 @@ for (const project of ['searxng', 'paper-search']) {
 if (existsSync(resolve(root, 'LICENSE'))) {
   copy('LICENSE', 'LICENSE');
 }
+
+// Stage the plugin bundle shipped inside the npm tarball (`pharol plugin install`).
+// Wipe previous staged copies so removed assets cannot persist across builds.
+const pluginDest = resolve(packageDir, 'plugin');
+rmSync(pluginDest, { recursive: true, force: true });
+
+const pluginFiles = [
+  'plugin.json',
+  'mcp_config.json',
+  'README.md',
+  'rules/AGENTS.md',
+  'skills/pharol/SKILL.md',
+  'skills/pharol/references/operators-and-engines.md',
+];
+
+for (const file of pluginFiles) {
+  copy(`packages/plugin/${file}`, `plugin/${file}`);
+}

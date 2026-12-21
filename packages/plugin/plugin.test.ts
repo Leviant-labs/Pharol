@@ -41,7 +41,7 @@ test('plugin.json parses cleanly with only allowed Antigravity top-level keys', 
   const record = manifest as Record<string, unknown>;
   assert.equal(record.name, 'pharol');
   assert.equal(record.displayName, 'Pharol Search');
-  assert.equal(record.version, '0.2.0');
+  assert.equal(record.version, '0.2.1');
   assert.equal(typeof record.description, 'string');
   assert.ok(((record.description as string).trim().length > 0));
 });
@@ -78,6 +78,15 @@ test('SKILL.md has valid YAML frontmatter and mentions all 4 MCP tool names', ()
   for (const toolName of MCP_TOOL_NAMES) {
     assert.ok(skill.includes(toolName), `SKILL.md must mention MCP tool ${toolName}`);
   }
+
+  // Secrets must never be documented as a command-line argument (argv leaks
+  // into shell history / process lists): only `pharol keys set <provider>`
+  // via hidden prompt or `--stdin` is safe to teach.
+  const unsafeKeysUsage = 'pharol keys set <provider> ' + '<value>';
+  assert.ok(
+    !skill.includes(unsafeKeysUsage),
+    'SKILL.md must not document `pharol keys set <provider>` with a value argument (secret in argv); document the bare provider form instead',
+  );
 });
 
 test('drift check: every BANG_SHORTCUTS bang appears in SKILL.md or the operators reference', () => {

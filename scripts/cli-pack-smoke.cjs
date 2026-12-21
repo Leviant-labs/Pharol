@@ -286,6 +286,11 @@ async function main() {
       'config show must expose fusion.method',
     );
 
+    log('checking plugin print-config --json');
+    const pluginOut = runInstalledCli(cliBin, ['plugin', 'print-config', '--json'], cliEnv);
+    const pluginCfg = JSON.parse(pluginOut);
+    assert.ok(pluginCfg.mcpServers && pluginCfg.mcpServers.pharol, 'plugin print-config must emit mcpServers.pharol');
+
     log('checking stdio MCP handshake and 4-tool surface');
     await runMcpSmoke(cliBin, cliEnv);
 

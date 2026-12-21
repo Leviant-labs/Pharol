@@ -203,6 +203,7 @@ export interface RunMetasearchOptions extends ProviderContext {
   region?: SearchRegion;
   acceptLanguage?: string;
   includeConceptOverview?: boolean;
+  includeSyntheticFallbacks?: boolean;
   ignoreBangRouting?: boolean;
   newsTopic?: 'TOP' | 'TECHNOLOGY' | 'SCIENCE' | 'BUSINESS';
   newsAccess?: NewsAccessFilter;
@@ -325,8 +326,23 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
     : hasNewsOperators
     ? undefined
     : rawQuery;
-  const cleanQ = parsedQuery.cleanQuery || rawQuery;
-  const effectiveQuery = parsedQuery.site ? `${cleanQ} site:${parsedQuery.site}` : cleanQ;
+  const warnings: string[] = [];
+  if (/\sOR\s/.test(parsedQuery.cleanQuery)) {
+    warnings.push(
+      'Boolean OR operators are treated literally by most keyless engines; prefer concise natural keywords.'
+    );
+  }
+
+  const quotedTokens = parsedQuery.exactPhrases.map((p) => `"${p}"`).join(' ');
+  const upstreamTerms =
+    [quotedTokens, parsedQuery.cleanQuery].filter(Boolean).join(' ').trim() || rawQuery;
+  const rankingTerms =
+    [...parsedQuery.exactPhrases, parsedQuery.cleanQuery].filter(Boolean).join(' ').trim() ||
+    rawQuery;
+  const cleanQ = rankingTerms;
+  const effectiveQuery = parsedQuery.site
+    ? `${upstreamTerms} site:${parsedQuery.site}`
+    : upstreamTerms;
   const searchIntent = detectSearchIntent(cleanQ);
   const regionProfile = resolveRegionProfile(
     parsedQuery.regionOverride || options.region || 'auto',
@@ -658,7 +674,26 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
   };
 
   const buildSnapshot = (isFinal: boolean): SearchResponse => {
-    const filtered = filterResultsBySyntax(aggregatedResults, parsedQuery, timeRange);
+    let filtered = filterResultsBySyntax(aggregatedResults, parsedQuery, timeRange);
+    if (
+      aggregatedResults.length > 0 &&
+      filtered.length === 0 &&
+      parsedQuery.exactPhrases.length > 0
+    ) {
+      const relaxed = filterResultsBySyntax(
+        aggregatedResults,
+        { ...parsedQuery, exactPhrases: [] },
+        timeRange
+      );
+      if (relaxed.length > 0) {
+        filtered = relaxed;
+        const relaxWarning =
+          'Exact quoted phrase did not appear verbatim in engine snippets; showing closest matches.';
+        if (!warnings.includes(relaxWarning)) {
+          warnings.push(relaxWarning);
+        }
+      }
+    }
     // In Science mode, strictly separate Encyclopedia/Wikipedia from ranked primary academic results
     const scoped =
       effectiveCategory === 'science'
@@ -677,29 +712,41 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
     );
 
     if (isFinal && finalResults.length === 0 && page === 1 && effectiveCategory === 'all') {
-      finalResults.push(
-        {
-          id: 'fallback-1',
-          title: `${cleanQ} — Wikipedia Overview`,
-          url: `https://${regionProfile.wikiLang}.wikipedia.org/wiki/${encodeURIComponent(cleanQ)}`,
-          displayedUrl: `${regionProfile.wikiLang}.wikipedia.org › wiki › ${cleanQ}`,
-          snippet: `Explore encyclopedia documentation and open knowledge references for ${cleanQ}.`,
-          engine: 'wikipedia',
-          category: 'all',
-          score: 2,
-        },
-        {
-          id: 'fallback-2',
-          title: `${cleanQ} Open Source Repositories`,
-          url: `https://github.com/search?q=${encodeURIComponent(cleanQ)}`,
-          displayedUrl: `github.com › search`,
-          snippet: `Browse open repositories, code examples, and developer tools matching ${cleanQ}.`,
-          engine: 'github',
-          category: 'code',
-          score: 1.5,
+      if (options.includeSyntheticFallbacks === false) {
+        const hasDegraded = Array.from(engineHealthMap.values()).some(
+          (h) => h.status === 'cooldown' || h.status === 'error' || h.status === 'timeout'
+        );
+        const emptyWarning = hasDegraded
+          ? 'No results returned; some search engines are degraded or cooling down. Try broadening your query.'
+          : 'No results found. Try broadening your query with different keywords.';
+        if (!warnings.includes(emptyWarning)) {
+          warnings.push(emptyWarning);
         }
-      );
-      if (!enginesUsed.includes('searx-indexer')) enginesUsed.push('searx-indexer');
+      } else {
+        finalResults.push(
+          {
+            id: 'fallback-1',
+            title: `${cleanQ} — Wikipedia Overview`,
+            url: `https://${regionProfile.wikiLang}.wikipedia.org/wiki/${encodeURIComponent(cleanQ)}`,
+            displayedUrl: `${regionProfile.wikiLang}.wikipedia.org › wiki › ${cleanQ}`,
+            snippet: `Explore encyclopedia documentation and open knowledge references for ${cleanQ}.`,
+            engine: 'wikipedia',
+            category: 'all',
+            score: 2,
+          },
+          {
+            id: 'fallback-2',
+            title: `${cleanQ} Open Source Repositories`,
+            url: `https://github.com/search?q=${encodeURIComponent(cleanQ)}`,
+            displayedUrl: `github.com › search`,
+            snippet: `Browse open repositories, code examples, and developer tools matching ${cleanQ}.`,
+            engine: 'github',
+            category: 'code',
+            score: 1.5,
+          }
+        );
+        if (!enginesUsed.includes('searx-indexer')) enginesUsed.push('searx-indexer');
+      }
     }
 
     let kb = knowledgeBox;
@@ -770,6 +817,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       hasMore: finalResults.length >= 6 && page < 6,
       cacheHit: false,
       engineHealth: Array.from(engineHealthMap.values()),
+      ...(warnings.length > 0 ? { warnings: Array.from(new Set(warnings)) } : {}),
     };
   };
 

@@ -28,6 +28,7 @@ coverage/
 /packages/cli/dist/
 /packages/cli/source/
 /packages/cli/third_party/
+/packages/cli/plugin/
 /packages/cli/LICENSE
 /leviant-labs-pharol-cli-*.tgz
 

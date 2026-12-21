@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { SearchResult } from '../search-types';
-import { fuseAndRankResults } from './fusion';
+import { fuseAndRankResults, normalizeUrl } from './fusion';
 import { DEFAULT_SEARCH_PROFILE } from './profile-schema';
 
 function makeResult(partial: Partial<SearchResult> & { id: string; url: string; engine: string }): SearchResult {
@@ -158,4 +158,62 @@ test('preserves CATEGORY_ENGINE_WEIGHTS beneath user overrides and resolves logi
     DEFAULT_SEARCH_PROFILE.fusion
   );
   assert.equal(gnewsRegional[0].id, 'gn-pt');
+});
+
+test('normalizeUrl strips share/st_source/oc/utm tracking params (case-insensitive) and canonicalizes Wikipedia URLs', () => {
+  // Tracking-param stripping: share, st_source, oc, utm_abc (plus case variants) removed; real params kept
+  assert.equal(
+    normalizeUrl('https://example.com/story?share=facebook&st_source=ai_overview&oc=5&utm_abc=xyz&id=42'),
+    'https://example.com/story?id=42'
+  );
+  assert.equal(
+    normalizeUrl('https://example.com/story?UTM_SOURCE=news&Si=abc&mc_cid=1&page=2'),
+    'https://example.com/story?page=2'
+  );
+  assert.equal(
+    normalizeUrl('https://example.com/story?utm_source=x&utm_medium=y&utm_campaign=z&fbclid=abc'),
+    'https://example.com/story'
+  );
+
+  // Wikipedia canonicalization: bare host -> en.wikipedia.org, %20/spaces -> `_`
+  const bare = normalizeUrl('https://wikipedia.org/wiki/Abdul%20El-Sayed');
+  const tracked = normalizeUrl('https://en.wikipedia.org/wiki/Abdul_El-Sayed?st_source=ai_overview');
+  assert.equal(bare, tracked);
+  assert.equal(bare, 'https://en.wikipedia.org/wiki/Abdul_El-Sayed');
+  assert.equal(
+    normalizeUrl('https://pt.wikipedia.org/wiki/Lu%C3%ADs%20Montenegro'),
+    'https://pt.wikipedia.org/wiki/Lu%C3%ADs_Montenegro'
+  );
+
+  // Fusion dedup: the two Wikipedia variants collapse into a single ranked result
+  const fused = fuseAndRankResults(
+    [
+      makeResult({
+        id: 'wiki-a',
+        url: 'https://wikipedia.org/wiki/Abdul%20El-Sayed',
+        engine: 'duckduckgo',
+        category: 'all',
+        rankPosition: 0,
+      }),
+      makeResult({
+        id: 'wiki-b',
+        url: 'https://en.wikipedia.org/wiki/Abdul_El-Sayed?st_source=ai_overview&share=copy',
+        engine: 'wikipedia',
+        category: 'all',
+        rankPosition: 0,
+      }),
+      makeResult({
+        id: 'other',
+        url: 'https://example.com/other?utm_abc=1',
+        engine: 'duckduckgo',
+        category: 'all',
+        rankPosition: 1,
+      }),
+    ],
+    'Abdul El-Sayed',
+    { category: 'all' },
+    DEFAULT_SEARCH_PROFILE.fusion
+  );
+  assert.equal(fused.length, 2);
+  assert.equal(fused.filter((r) => r.url.includes('Abdul')).length, 1);
 });
