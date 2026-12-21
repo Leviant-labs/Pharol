@@ -14,15 +14,23 @@ npx -y @leviant-labs/pharol-cli mcp
 
 Most engines work keylessly. Optional provider keys live in one **shared
 vault** (`~/.pharol/credentials.enc`) read by the CLI, the MCP server, and
-the web app alike — save a key once with `pharol keys set <provider> <value>`
-(or `pharol keys import-env`) and every surface picks it up. Never pass raw
+the web app alike — save a key once with `pharol keys set <provider>`
+(hidden prompt or `--stdin`; never a secret in argv) or
+`pharol keys import-env`, and every surface picks it up. Never pass raw
 keys through MCP arguments or prompts.
+
+In v0.2.1, `pharol_read` can batch-read 1..5 URLs (`urls: [...]`) and page
+through long pages with `maxChars` (default `16000`) / `offset`, returning
+YAML frontmatter (`extractor`, `access`, `accessBlocked`, `chars`,
+`truncated`, `nextOffset`) on Markdown output; `pharol_search` echoes
+`parsedQuery` and `warnings` so agents can verify how a query was
+understood.
 
 ## Contents
 
 | Path | What it is |
 |---|---|
-| `plugin.json` | Antigravity plugin manifest (`name: pharol`, v0.2.0, 3 suggested prompts) |
+| `plugin.json` | Antigravity plugin manifest (`name: pharol`, v0.2.1, 3 suggested prompts) |
 | `mcp_config.json` | Stdio MCP registration (`npx -y @leviant-labs/pharol-cli mcp`) |
 | `rules/AGENTS.md` | Always-on rule: use the 4 tools efficiently, prefer operators/open access, cite URLs, never leak keys |
 | `skills/pharol/SKILL.md` | Model skill: tool decision table, `!news from:today in:portugal` examples, policy flags, read/paper workflows, secret safety |
@@ -34,8 +42,11 @@ keys through MCP arguments or prompts.
 ```sh
 npm install -g @leviant-labs/pharol-cli
 pharol --version
+pharol plugin install antigravity   # or: claude | opencode | cursor
+pharol plugin print-config          # MCP config snippet for manual setup
 pharol search --json "!news from:today in:portugal governo"
 pharol read --format markdown https://en.wikipedia.org/wiki/Lisbon
+pharol read --max-chars 8000 --offset 16000 https://example.org/long-page
 pharol paper citing 10.1038/nature12373 --json
 pharol keys list --json
 pharol config show
@@ -45,9 +56,18 @@ Requires Node `>=20.18.1`. Full flag/command reference: the CLI's own
 `README.md` (`packages/cli/README.md` in the repo; `pharol --help` in the
 terminal). License: **AGPL-3.0-or-later**.
 
+## One-command install (v0.2.1)
+
+With the CLI installed, `pharol plugin install antigravity|claude|opencode|cursor`
+wires the bundled plugin (MCP registration + skill/rules where supported)
+into that host for you — or run `pharol plugin print-config` and paste the
+printed stdio snippet (`npx -y @leviant-labs/pharol-cli mcp`) into the host
+settings yourself. Restart the client afterwards so the four tools appear.
+The manual host sections below remain the fallback/reference.
+
 ## Antigravity
 
-Install this folder as a plugin (its `plugin.json` declares only
+Install this folder as a plugin (or use `pharol plugin install antigravity`); its `plugin.json` declares only
 Antigravity-supported fields). The skill in `skills/pharol/` and the rule in
 `rules/AGENTS.md` load automatically; `mcp_config.json` registers the
 `pharol` stdio server so `pharol_search` / `pharol_read` / `pharol_paper` /
@@ -124,7 +144,7 @@ with `PHAROL_DATA_DIR` / `PHAROL_CONFIG_PATH`). Manage them in one place:
 
 ```sh
 pharol keys list --json        # masked status only — never raw secrets
-pharol keys set tavily <KEY>   # your terminal only; never via MCP/chat
+pharol keys set tavily         # hidden prompt (or --stdin); never argv, MCP, or chat
 pharol keys import-env         # *-API-key env vars → vault
 pharol config show             # fusion.method & active engines
 ```

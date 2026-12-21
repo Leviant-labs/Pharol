@@ -1,6 +1,6 @@
 # Pharol CLI
 
-Pharol CLI `0.2.0` is a standalone metasearch, reader, academic-paper and MCP
+Pharol CLI `0.2.1` is a standalone metasearch, reader, academic-paper and MCP
 client for Node.js `>=20.18.1`. It needs neither Next.js nor a running Pharol
 server. Keep npm optional dependencies enabled: `impit` ships a
 platform-native binary for the current OS. Setting
@@ -15,6 +15,9 @@ pharol search --json --fusion rrf --no-ai "sqlite wal mode"
 pharol search --json --profile balanced --strategy keyless-first "rust tokio spawn"
 pharol search --json "!news from:today in:portugal governo"
 pharol read --format markdown https://en.wikipedia.org/wiki/Lisbon
+pharol read --max-chars 8000 --offset 16000 https://example.org/long-page
+pharol plugin install claude    # antigravity | claude | opencode | cursor
+pharol plugin print-config      # MCP config snippet for manual setup
 pharol paper search "attention is all you need" --json
 pharol keys list --json
 pharol config show
@@ -97,15 +100,29 @@ pharol search --json 'intitle:"wal mode" sqlite -draft'
 ```
 
 With `--json`, stdout is a single `SearchResponse` document (`query`,
-`results`, `enginesUsed`, `engineHealth`, optional knowledge/concept boxes).
+`parsedQuery`, optional `warnings`, `results`, `enginesUsed`,
+`engineHealth`, optional knowledge/concept boxes). `parsedQuery` echoes how
+the query was understood (clean query, bang, freshness/region/news
+overrides, site/filetype/title/phrase/exclusion terms); check it — and any
+`warnings` about dropped or rewritten operators — before trusting
+surprising results. Prefer concise natural keywords plus `!bangs` /
+`from:` / `in:`; avoid unnecessary `OR` chains.
 Without `--json`, results print as a human-readable title/URL list.
 
 ## `pharol read`
 
 ```text
-pharol read [--format markdown|text|json] [--json] <url>
+pharol read [--format markdown|text|json] [--json] [--max-chars <n>] [--offset <n>] <url>
 pharol read --json <url>          # legacy alias of --format json
 ```
+
+`--max-chars <n>` bounds the returned text (default `16000`); when the
+Markdown frontmatter reports `truncated: true`, page through the rest with
+`--offset <nextOffset>`. The YAML frontmatter (`extractor`, `access`,
+`accessBlocked`, `chars`, `truncated`, `nextOffset`) describes how the page
+was obtained and where the next chunk starts. The MCP twin `pharol_read`
+also accepts `urls: [...]` to batch-read 1..5 URLs in one call, with the
+same `maxChars`/`offset` pagination per document.
 
 Extracts readable content from a public `http(s)://` URL (credentials in the
 URL are rejected) using Wikipedia/arXiv/DeepWiki/GitHub shortcuts when
@@ -151,7 +168,7 @@ graph) plus canonical open-access full-text retrieval:
 
 ```text
 pharol keys list [--json]
-pharol keys set <provider> <value>
+pharol keys set <provider> [--stdin]
 pharol keys remove <provider>
 pharol keys clear
 pharol keys import-env
@@ -162,9 +179,11 @@ and the web app on this machine:
 
 - `list` — show configured/missing providers. With `--json`, emits masked
   status only; raw secrets are **never** printed.
-- `set <provider> <value>` — store one provider key (e.g.
-  `pharol keys set tavily <key>`). Prefer running this yourself in a
-  terminal; never paste keys into MCP prompts or chat.
+- `set <provider>` — store one provider key via a hidden prompt (or pipe it
+  with `--stdin`), e.g. `pharol keys set tavily`. Never pass a secret as a
+  command-line argument (argv) — it would leak into shell history / process
+  lists — and never paste keys into MCP prompts or chat. Prefer running
+  this yourself in a terminal.
 - `remove <provider>` — delete one stored key.
 - `clear` — delete all stored keys.
 - `import-env` — import recognised `*_API_KEY` / `GITHUB_TOKEN` environment
@@ -249,9 +268,24 @@ Tool-to-CLI mapping:
 | MCP tool | CLI equivalent |
 |---|---|
 | `pharol_search { query, category?, region?, timeRange?, engines?, fusion?, strategy?, noAi?, profile?, tier1?, page?, limit?, access?, topic? }` | `pharol search --json ...` |
-| `pharol_read { url }` | `pharol read --format markdown <url>` |
+| `pharol_read { url \| urls: [1..5 urls], maxChars?, offset? }` | `pharol read --format markdown [--max-chars <n>] [--offset <n>] <url>` |
 | `pharol_paper { action: search\|get\|fulltext\|citing\|referenced\|status, ... }` | `pharol paper <action> ...` |
 | `pharol_config { action: show }` | `pharol config show` |
+
+## `pharol plugin`
+
+```sh
+pharol plugin install antigravity   # or: claude | opencode | cursor
+pharol plugin print-config          # print the MCP config snippet for manual setup
+```
+
+The npm tarball bundles the plugin under `plugin/` (`plugin.json`,
+`mcp_config.json`, skill + rules). `plugin install <host>` registers the
+stdio MCP server (and installs the skill/rules where the host supports
+them) for Antigravity, Claude, OpenCode, or Cursor; `plugin print-config`
+prints the equivalent `npx -y @leviant-labs/pharol-cli mcp` registration for
+pasting into host settings by hand. Restart the client afterwards so the
+four tools appear.
 
 ## Environment
 
@@ -267,8 +301,8 @@ Tool-to-CLI mapping:
 ## Rebuilding from source
 
 The published tarball includes `dist/`, the staged TypeScript `source/`, the
-build config, `LICENSE`, `README.md`, and third-party notices so the binary
-can be rebuilt offline:
+bundled `plugin/`, the build config, `LICENSE`, `README.md`, and third-party
+notices so the binary can be rebuilt offline:
 
 ```sh
 npm install --include=dev
