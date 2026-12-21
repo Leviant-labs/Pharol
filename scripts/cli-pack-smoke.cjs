@@ -1,0 +1,293 @@
+'use strict';
+
+/**
+ * Pharol CLI pack smoke test.
+ *
+ * Builds the CLI, packs `packages/cli`, installs the tarball into a scratch
+ * prefix, then exercises the *installed* binary with isolated state:
+ *   1. `--version` matches `packages/cli/package.json`
+ *   2. `--help` lists search/read/paper/keys/config/mcp
+ *   3. `keys list --json` is valid JSON with no raw secrets
+ *   4. `config show` exposes `fusion.method`
+ *   5. stdio MCP handshake: initialize → silent notifications/initialized →
+ *      tools/list (exact 4 tools) → tools/call pharol_config show → exit 0
+ *   6. `impit` native binary loads from the installed tree
+ *
+ * The temp directory is always removed in `finally`.
+ */
+
+const assert = require('node:assert/strict');
+const { execFileSync, spawn } = require('node:child_process');
+const fs = require('node:fs');
+const { createRequire } = require('node:module');
+const os = require('node:os');
+const path = require('node:path');
+
+const repoRoot = path.resolve(__dirname, '..');
+const cliPackageJsonPath = path.join(repoRoot, 'packages', 'cli', 'package.json');
+const isWindows = process.platform === 'win32';
+
+function log(message) {
+  process.stdout.write(`[cli-pack-smoke] ${message}\n`);
+}
+
+/** npm must run through a shell on Windows (`npm.cmd` shim). */
+function runNpm(args, options = {}) {
+  return execFileSync('npm', args, {
+    shell: isWindows,
+    stdio: 'inherit',
+    timeout: 600_000,
+    ...options,
+  });
+}
+
+function runInstalledCli(cliBin, args, env) {
+  return execFileSync(process.execPath, [cliBin, ...args], {
+    encoding: 'utf8',
+    env,
+    timeout: 60_000,
+  });
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Minimal NDJSON MCP stdio client: buffers reply lines, resolves waiters by
+ * JSON-RPC `id`, and records every raw line so the "no reply to
+ * notifications/initialized" assertion can count lines.
+ */
+function createMcpClient(child) {
+  const waiters = [];
+  const lines = [];
+  let buffer = '';
+  let stderrText = '';
+
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', (chunk) => {
+    stderrText += chunk;
+  });
+  child.stdout.on('data', (chunk) => {
+    buffer += chunk;
+    let newlineIndex = buffer.indexOf('\n');
+    while (newlineIndex !== -1) {
+      const rawLine = buffer.slice(0, newlineIndex).trim();
+      buffer = buffer.slice(newlineIndex + 1);
+      newlineIndex = buffer.indexOf('\n');
+      if (!rawLine) continue;
+      lines.push(rawLine);
+      let message;
+      try {
+        message = JSON.parse(rawLine);
+      } catch {
+        continue;
+      }
+      for (let i = waiters.length - 1; i >= 0; i -= 1) {
+        if (waiters[i].id === message.id) {
+          const [waiter] = waiters.splice(i, 1);
+          waiter.resolve(message);
+        }
+      }
+    }
+  });
+
+  return {
+    get lineCount() {
+      return lines.length;
+    },
+    get stderrText() {
+      return stderrText;
+    },
+    send(message) {
+      child.stdin.write(`${JSON.stringify(message)}\n`);
+    },
+    waitForId(id, timeoutMs = 15_000) {
+      // Already-buffered replies (lines received before the waiter attached).
+      for (const rawLine of lines) {
+        try {
+          const parsed = JSON.parse(rawLine);
+          if (parsed && parsed.id === id) return Promise.resolve(parsed);
+        } catch {
+          // Non-JSON line: keep waiting for a matching reply.
+        }
+      }
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          reject(new Error(`timed out waiting for MCP reply id=${id}; stderr: ${stderrText}`));
+        }, timeoutMs);
+        waiters.push({
+          id,
+          resolve: (message) => {
+            clearTimeout(timer);
+            resolve(message);
+          },
+        });
+      });
+    },
+  };
+}
+
+async function runMcpSmoke(cliBin, env) {
+  const child = spawn(process.execPath, [cliBin, 'mcp'], {
+    env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const client = createMcpClient(child);
+
+  const exitPromise = new Promise((resolve) => {
+    child.once('exit', (code, signal) => resolve({ code, signal }));
+  });
+
+  try {
+    client.send({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2024-11-05',
+        capabilities: {},
+        clientInfo: { name: 'cli-pack-smoke', version: '0.2.0' },
+      },
+    });
+    const initializeReply = await client.waitForId(1);
+    assert.equal(initializeReply.jsonrpc, '2.0', 'initialize reply must be JSON-RPC 2.0');
+    assert.ok(initializeReply.result, 'initialize reply must carry a result');
+
+    client.send({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} });
+    const linesBeforeNotificationWindow = client.lineCount;
+    await delay(300);
+    assert.equal(
+      client.lineCount,
+      linesBeforeNotificationWindow,
+      'notifications/initialized must not produce a reply line',
+    );
+
+    client.send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+    const toolsReply = await client.waitForId(2);
+    assert.ok(toolsReply.result, 'tools/list reply must carry a result');
+    const toolNames = (toolsReply.result.tools ?? []).map((tool) => tool.name);
+    assert.deepEqual(
+      [...toolNames].sort(),
+      ['pharol_config', 'pharol_paper', 'pharol_read', 'pharol_search'],
+      `tools/list must expose exactly the 4 compact tools, got: ${toolNames.join(', ')}`,
+    );
+
+    client.send({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'pharol_config', arguments: { action: 'show' } },
+    });
+    const callReply = await client.waitForId(3);
+    assert.equal(callReply.error, undefined, 'pharol_config show must not return an RPC error');
+    assert.ok(callReply.result, 'pharol_config show reply must carry a result');
+  } finally {
+    child.stdin.end();
+  }
+
+  const exit = await Promise.race([
+    exitPromise,
+    delay(10_000).then(() => {
+      child.kill('SIGKILL');
+      throw new Error(`MCP server did not exit after stdin close; stderr: ${client.stderrText}`);
+    }),
+  ]);
+  assert.equal(exit.code, 0, `MCP server must exit 0 on stdin close, got code=${exit.code} signal=${exit.signal}`);
+}
+
+async function main() {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pharol-cli-pack-smoke-'));
+  try {
+    const installDir = path.join(tmp, 'install');
+    const dataDir = path.join(tmp, 'data');
+    const configPath = path.join(dataDir, 'config.json');
+    fs.mkdirSync(dataDir, { recursive: true });
+
+    log('building CLI (npm run build:cli)');
+    runNpm(['run', 'build:cli'], { cwd: repoRoot });
+
+    log(`packing packages/cli into ${tmp}`);
+    runNpm(['pack', './packages/cli', '--pack-destination', tmp], { cwd: repoRoot });
+    const tarballName = fs
+      .readdirSync(tmp)
+      .filter((name) => name.endsWith('.tgz'))
+      .sort()
+      .pop();
+    assert.ok(tarballName, 'npm pack must produce a .tgz in the temp directory');
+    const tarballPath = path.join(tmp, tarballName);
+
+    log(`installing ${tarballName} into ${installDir}`);
+    runNpm(['install', '--prefix', installDir, '--no-audit', '--no-fund', tarballPath], {
+      cwd: repoRoot,
+    });
+
+    const cliBin = path.join(
+      installDir,
+      'node_modules',
+      '@leviant-labs',
+      'pharol-cli',
+      'dist',
+      'cli.js',
+    );
+    assert.ok(fs.existsSync(cliBin), `installed CLI bin missing: ${cliBin}`);
+
+    const cliEnv = {
+      ...process.env,
+      PHAROL_DATA_DIR: dataDir,
+      PHAROL_CONFIG_PATH: configPath,
+    };
+
+    const cliPackage = JSON.parse(fs.readFileSync(cliPackageJsonPath, 'utf8'));
+
+    log('checking --version');
+    const versionOut = runInstalledCli(cliBin, ['--version'], cliEnv).trim();
+    assert.ok(
+      versionOut === cliPackage.version || versionOut.includes(cliPackage.version),
+      `--version output "${versionOut}" must match packages/cli/package.json version ${cliPackage.version}`,
+    );
+
+    log('checking --help');
+    const helpOut = runInstalledCli(cliBin, ['--help'], cliEnv);
+    for (const command of ['search', 'read', 'paper', 'keys', 'config', 'mcp']) {
+      assert.ok(helpOut.includes(command), `--help must list the "${command}" command`);
+    }
+
+    log('checking keys list --json');
+    const keysOut = runInstalledCli(cliBin, ['keys', 'list', '--json'], cliEnv);
+    const keysParsed = JSON.parse(keysOut);
+    assert.ok(keysParsed !== null && typeof keysParsed === 'object', 'keys list --json must emit a JSON object/array');
+    assert.doesNotMatch(keysOut, /sk-[A-Za-z0-9_-]{8,}/, 'keys list must not print raw secrets');
+    assert.doesNotMatch(keysOut, /ghp_[A-Za-z0-9]{8,}/, 'keys list must not print raw secrets');
+    assert.doesNotMatch(keysOut, /Bearer\s+\S+/, 'keys list must not print raw secrets');
+
+    log('checking config show');
+    const configOut = runInstalledCli(cliBin, ['config', 'show'], cliEnv);
+    const profile = JSON.parse(configOut);
+    assert.ok(
+      profile && profile.fusion && typeof profile.fusion.method === 'string' && profile.fusion.method.length > 0,
+      'config show must expose fusion.method',
+    );
+
+    log('checking stdio MCP handshake and 4-tool surface');
+    await runMcpSmoke(cliBin, cliEnv);
+
+    log('checking installed impit native binary');
+    const requireFromInstall = createRequire(path.join(installDir, 'package.json'));
+    const impitModule = requireFromInstall('impit');
+    const Impit = impitModule.Impit || impitModule.default || impitModule;
+    assert.equal(typeof Impit, 'function', 'impit must export the Impit constructor');
+    const client = new Impit({ browser: 'chrome142', timeout: 1000 });
+    assert.ok(client, 'new Impit({ browser: "chrome142", timeout: 1000 }) must succeed');
+
+    log('all smoke checks passed');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+main().catch((error) => {
+  process.stderr.write(`[cli-pack-smoke] failed: ${error instanceof Error ? error.stack || error.message : String(error)}\n`);
+  process.exitCode = 1;
+});
