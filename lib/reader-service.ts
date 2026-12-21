@@ -622,6 +622,79 @@ export function renderReaderMarkdown(content: ReaderContent): string {
   return parts.join('\n\n').trim();
 }
 
+export interface ReaderFormatOptions {
+  format?: 'markdown' | 'text' | 'json';
+  maxChars?: number;
+  offset?: number;
+  includeMetaHeader?: boolean;
+}
+
+export interface FormattedReaderOutput {
+  text: string;
+  totalChars: number;
+  truncated: boolean;
+  nextOffset?: number;
+}
+
+/**
+ * Formats `ReaderContent` with optional `offset`/`maxChars` pagination and YAML frontmatter
+ * so AI agents always see extractor, access state, and truncation status.
+ */
+export function formatReaderOutput(
+  content: ReaderContent,
+  options: ReaderFormatOptions = {}
+): FormattedReaderOutput {
+  const format = options.format ?? 'markdown';
+  if (format === 'json') {
+    const serialized = JSON.stringify(content);
+    return { text: serialized, totalChars: serialized.length, truncated: false };
+  }
+
+  const fullBody =
+    format === 'text'
+      ? [content.title, ...content.paragraphs].filter(Boolean).join('\n\n')
+      : renderReaderMarkdown(content);
+
+  const totalChars = fullBody.length;
+  const safeOffset =
+    typeof options.offset === 'number' && Number.isFinite(options.offset) && options.offset > 0
+      ? Math.min(Math.floor(options.offset), totalChars)
+      : 0;
+  const slice =
+    typeof options.maxChars === 'number' && Number.isFinite(options.maxChars) && options.maxChars > 0
+      ? fullBody.slice(safeOffset, safeOffset + Math.floor(options.maxChars))
+      : fullBody.slice(safeOffset);
+  const truncated = safeOffset + slice.length < totalChars;
+  const nextOffset = truncated ? safeOffset + slice.length : undefined;
+
+  if (format === 'markdown' && options.includeMetaHeader) {
+    const metaLines = [
+      '---',
+      `url: ${content.resolvedUrl || content.url}`,
+      `extractor: ${content.extractor || 'direct'}`,
+      `access: ${content.accessType || 'unknown'}`,
+      `accessBlocked: ${Boolean(content.accessBlocked)}`,
+      `chars: ${totalChars}`,
+      `truncated: ${truncated}`,
+      ...(nextOffset !== undefined ? [`nextOffset: ${nextOffset}`] : []),
+      '---',
+    ];
+    return {
+      text: `${metaLines.join('\n')}\n\n${slice}`,
+      totalChars,
+      truncated,
+      ...(nextOffset !== undefined ? { nextOffset } : {}),
+    };
+  }
+
+  return {
+    text: slice,
+    totalChars,
+    truncated,
+    ...(nextOffset !== undefined ? { nextOffset } : {}),
+  };
+}
+
 function classifyCloudflareOrChallenge(status: number, headers: Headers, rawHtml: string): boolean {
   const cfMitigated = (headers.get('cf-mitigated') || '').toLowerCase();
   if (cfMitigated === 'challenge') return true;

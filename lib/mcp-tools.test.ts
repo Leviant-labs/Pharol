@@ -202,6 +202,71 @@ test('POST /api/mcp blocks pharol_config mutations when PHAROL_ORIGIN is set', a
   }
 });
 
+test('pharol_read supports parallel urls[] batching, maxChars pagination, and YAML frontmatter', async (t) => {
+  const longText = 'Substantive paragraph content for verification. '.repeat(25);
+  t.mock.method(globalThis, 'fetch', async (input: string | URL) => {
+    const u = String(input);
+    return new Response(
+      `<html><head><title>Story from ${new URL(u).hostname}</title></head><body><article><p>First section: ${longText}</p><p>Second section: ${longText}</p></article></body></html>`,
+      { status: 200, headers: { 'Content-Type': 'text/html' } }
+    );
+  });
+
+  const batch = await handleMcpMessage(
+    {
+      jsonrpc: '2.0',
+      id: 'batch-1',
+      method: 'tools/call',
+      params: {
+        name: 'pharol_read',
+        arguments: {
+          urls: ['https://one.example.org/a', 'http://127.0.0.1:8080/blocked'],
+          format: 'markdown',
+          maxChars: 500,
+          offset: 0,
+        },
+      },
+    },
+    { providerContext: {}, allowMutations: false }
+  );
+
+  const payload = JSON.parse((batch as any).result.content[0].text);
+  assert.equal(payload.count, 2);
+  assert.equal(payload.items[0].ok, true);
+  assert.equal(payload.items[0].extractor, 'direct');
+  assert.equal(payload.items[0].truncated, true);
+  assert.equal(payload.items[0].nextOffset, 500);
+  assert.match(payload.items[0].text, /^---\nurl: https:\/\/one\.example\.org\/a\n/);
+  assert.equal(payload.items[1].ok, false);
+  assert.match(payload.items[1].error, /public HTTP\(S\)/);
+});
+
+test('pharol_search echoes parsedQuery and OR warning without synthetic fallbacks', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('Unavailable', { status: 503 }));
+  const res = await handleMcpMessage(
+    {
+      jsonrpc: '2.0',
+      id: 'pq-1',
+      method: 'tools/call',
+      params: {
+        name: 'pharol_search',
+        arguments: {
+          query: 'alpha OR beta from:today in:portugal',
+          engines: ['marginalia'],
+          noAi: true,
+        },
+      },
+    },
+    { providerContext: {}, allowMutations: false }
+  );
+
+  const payload = JSON.parse((res as any).result.content[0].text);
+  assert.equal(payload.parsedQuery.timeRange, 'day');
+  assert.equal(payload.parsedQuery.region, 'pt-PT');
+  assert.ok(Array.isArray(payload.warnings) && payload.warnings.some((w: string) => /OR/i.test(w)));
+  assert.deepEqual(payload.results, []);
+});
+
 test('renderReaderMarkdown formats headings, quotes, code blocks, and lists cleanly', () => {
   const md = renderReaderMarkdown({
     url: 'https://example.org/post',

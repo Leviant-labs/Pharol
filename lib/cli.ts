@@ -51,9 +51,13 @@ const readFormats = ['text', 'markdown', 'json'] as const;
 const paperActions = ['search', 'get', 'fulltext', 'citing', 'referenced', 'status'] as const;
 const configSubcommands = ['show', 'set', 'edit', 'export', 'import', 'reset'] as const;
 const keysSubcommands = ['list', 'set', 'remove', 'clear', 'import-env'] as const;
+const pluginSubcommands = ['install', 'print-config'] as const;
+const pluginClients = ['antigravity', 'claude', 'opencode', 'cursor'] as const;
 
 type ConfigSubcommand = (typeof configSubcommands)[number];
 type KeysSubcommand = (typeof keysSubcommands)[number];
+type PluginSubcommand = (typeof pluginSubcommands)[number];
+type PluginClient = (typeof pluginClients)[number];
 type PaperAction = (typeof paperActions)[number];
 type ReadFormat = (typeof readFormats)[number];
 type NewsTopic = (typeof newsTopics)[number];
@@ -79,10 +83,11 @@ function readCliVersion(): string {
 }
 
 const help = `Usage: pharol search [options] [query]
-       pharol read [--format text|markdown|json] [--json] <url>
+       pharol read [--format text|markdown|json] [--max-chars <n>] [--offset <n>] [--meta] [--json] <url>
        pharol paper <search|get|fulltext|citing|referenced|status> [options] [arg]
        pharol keys <list|set|remove|clear|import-env> [args]
        pharol config <show|set|edit|export|import|reset> [args]
+       pharol plugin <install|print-config> [antigravity|claude|opencode|cursor] [--npx] [--target <dir>]
        pharol mcp
 
 Common options:
@@ -134,6 +139,12 @@ Config commands (~/.pharol/config.json):
   config export          Print the active profile JSON for backup or scripting
   config import <file>   Validate and save a profile JSON file
   config reset           Restore the default search profile
+
+Plugin commands:
+  plugin install [client] [--npx] [--target <dir>] [--json]
+                         Install Antigravity plugin bundle or print MCP config for claude/opencode/cursor
+  plugin print-config [client] [--npx] [--json]
+                         Print ready-to-paste MCP server JSON config
 
 MCP command:
   mcp                    Run the 4-tool Pharol MCP server over stdio (NDJSON)
@@ -320,7 +331,10 @@ function parseRead(args: string[]) {
     options: {
       json: { type: 'boolean' },
       verbose: { type: 'boolean' },
+      meta: { type: 'boolean' },
       format: { type: 'string' },
+      'max-chars': { type: 'string' },
+      offset: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -332,12 +346,62 @@ function parseRead(args: string[]) {
   const message = 'read requires a public HTTP(S) URL without embedded credentials';
   if (!validateFeedUrl(url)) throw new Error(message);
 
+  let maxChars: number | undefined;
+  if (values['max-chars'] !== undefined) {
+    const n = Number(values['max-chars']);
+    if (!Number.isInteger(n) || n < 1 || n > 100_000) {
+      throw new Error('--max-chars must be an integer from 1 to 100000');
+    }
+    maxChars = n;
+  }
+
+  let offset: number | undefined;
+  if (values.offset !== undefined) {
+    const n = Number(values.offset);
+    if (!Number.isInteger(n) || n < 0) {
+      throw new Error('--offset must be a non-negative integer');
+    }
+    offset = n;
+  }
+
   const format: ReadFormat = values.json
     ? 'json'
     : values.format !== undefined
     ? choice('--format', values.format.trim().toLowerCase(), readFormats)
     : 'text';
-  return { url, format };
+  return { url, format, maxChars, offset, meta: Boolean(values.meta) };
+}
+
+function parsePlugin(args: string[]) {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      json: { type: 'boolean' },
+      verbose: { type: 'boolean' },
+      npx: { type: 'boolean' },
+      target: { type: 'string' },
+      help: { type: 'boolean', short: 'h' },
+    },
+  });
+  if (values.verbose) verboseEnabled = true;
+  if (values.help) return;
+
+  const [rawSub, rawClient, ...extra] = positionals;
+  if (!rawSub) throw new Error(`plugin requires a subcommand: ${pluginSubcommands.join(', ')}`);
+  if (extra.length > 0) throw new Error(`plugin ${rawSub} received unexpected extra arguments`);
+  const subcommand = choice('plugin subcommand', rawSub.trim().toLowerCase(), pluginSubcommands);
+  const client: PluginClient = rawClient
+    ? choice('plugin client', rawClient.trim().toLowerCase(), pluginClients)
+    : 'antigravity';
+
+  return {
+    subcommand,
+    client,
+    useNpx: Boolean(values.npx),
+    target: values.target?.trim() || undefined,
+    json: Boolean(values.json),
+  };
 }
 
 function parsePaper(args: string[]) {
@@ -871,6 +935,110 @@ async function runConfigCommand(options: {
   }
 }
 
+function resolvePluginSourceDir(): string {
+  const candidates = [
+    path.resolve(__dirname, '../plugin'),
+    path.resolve(__dirname, '../packages/plugin'),
+    path.resolve(__dirname, '../../packages/plugin'),
+  ];
+  const found = candidates.find((dir) => fs.existsSync(path.join(dir, 'plugin.json')));
+  if (!found) {
+    throw new Error('Packaged Pharol plugin assets could not be found');
+  }
+  return found;
+}
+
+function buildMcpClientConfig(client: PluginClient, useNpx: boolean) {
+  const cliEntry = path.resolve(__filename).replace(/\\/g, '/');
+  const serverSpec = useNpx
+    ? { command: 'npx', args: ['-y', '@leviant-labs/pharol-cli', 'mcp'] }
+    : { command: 'node', args: [cliEntry, 'mcp'] };
+  if (client === 'opencode') {
+    return {
+      mcp: {
+        pharol: {
+          type: 'local',
+          command: [serverSpec.command, ...serverSpec.args],
+          enabled: true,
+        },
+      },
+    };
+  }
+  return {
+    mcpServers: {
+      pharol: serverSpec,
+    },
+  };
+}
+
+function copyPluginAssets(srcDir: string, targetDir: string): string[] {
+  const files = [
+    'plugin.json',
+    'README.md',
+    path.join('rules', 'AGENTS.md'),
+    path.join('skills', 'pharol', 'SKILL.md'),
+    path.join('skills', 'pharol', 'references', 'operators-and-engines.md'),
+  ];
+  const copied: string[] = [];
+  for (const rel of files) {
+    const src = path.join(srcDir, rel);
+    if (!fs.existsSync(src)) continue;
+    const dest = path.join(targetDir, rel);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(src, dest);
+    copied.push(rel.replace(/\\/g, '/'));
+  }
+  return copied;
+}
+
+async function runPluginCommand(options: {
+  subcommand: PluginSubcommand;
+  client: PluginClient;
+  useNpx: boolean;
+  target?: string;
+  json: boolean;
+}): Promise<number> {
+  const config = buildMcpClientConfig(options.client, options.useNpx);
+  if (options.subcommand === 'print-config') {
+    process.stdout.write(`${JSON.stringify(config, null, 2)}\n`);
+    return 0;
+  }
+
+  if (options.client !== 'antigravity') {
+    if (options.json) {
+      process.stdout.write(
+        `${JSON.stringify({ client: options.client, config, note: 'Paste config into your client MCP settings.' }, null, 2)}\n`
+      );
+    } else {
+      process.stdout.write(
+        `Add this MCP server configuration to ${options.client}:\n\n${JSON.stringify(config, null, 2)}\n`
+      );
+    }
+    return 0;
+  }
+
+  const srcDir = resolvePluginSourceDir();
+  const targetDir = options.target
+    ? path.resolve(options.target)
+    : path.join(os.homedir(), '.gemini', 'config', 'plugins', 'pharol');
+  const copied = copyPluginAssets(srcDir, targetDir);
+  const mcpConfigPath = path.join(targetDir, 'mcp_config.json');
+  fs.mkdirSync(targetDir, { recursive: true });
+  fs.writeFileSync(mcpConfigPath, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
+  copied.push('mcp_config.json');
+
+  if (options.json) {
+    process.stdout.write(
+      `${JSON.stringify({ client: 'antigravity', targetDir, files: copied, config }, null, 2)}\n`
+    );
+  } else {
+    process.stdout.write(
+      `Installed Pharol plugin for Antigravity at ${targetDir}\nFiles: ${copied.join(', ')}\n`
+    );
+  }
+  return 0;
+}
+
 async function runMcpCommand(): Promise<number> {
   const { runStdioMcpServer } = await import('./mcp-stdio.js');
   return runStdioMcpServer({
@@ -907,6 +1075,7 @@ async function main(args: string[]): Promise<number> {
     | ({ command: 'paper' } & NonNullable<ReturnType<typeof parsePaper>>)
     | ({ command: 'keys' } & NonNullable<ReturnType<typeof parseKeys>>)
     | ({ command: 'config' } & NonNullable<ReturnType<typeof parseConfig>>)
+    | ({ command: 'plugin' } & NonNullable<ReturnType<typeof parsePlugin>>)
     | { command: 'mcp' }
     | undefined;
 
@@ -926,6 +1095,9 @@ async function main(args: string[]): Promise<number> {
     } else if (command === 'config') {
       const parsed = parseConfig(rest);
       if (parsed) options = { command, ...parsed };
+    } else if (command === 'plugin') {
+      const parsed = parsePlugin(rest);
+      if (parsed) options = { command, ...parsed };
     } else if (command === 'mcp') {
       if (rest.includes('--help') || rest.includes('-h')) {
         options = undefined;
@@ -935,7 +1107,7 @@ async function main(args: string[]): Promise<number> {
         options = { command: 'mcp' };
       }
     } else {
-      throw new Error('expected search, read, paper, keys, config, or mcp command');
+      throw new Error('expected search, read, paper, keys, config, plugin, or mcp command');
     }
   } catch (error) {
     process.stderr.write(
@@ -951,6 +1123,9 @@ async function main(args: string[]): Promise<number> {
 
   if (options.command === 'mcp') {
     return runMcpCommand();
+  }
+  if (options.command === 'plugin') {
+    return runPluginCommand(options);
   }
   if (options.command === 'config') {
     return runConfigCommand(options);
@@ -971,21 +1146,22 @@ async function main(args: string[]): Promise<number> {
 
   const providerDefaults = resolveCliProviderDefaults(process.env);
   if (options.command === 'read') {
-    const { readWebpage, renderReaderMarkdown } = await import('./reader-service.js');
+    const { formatReaderOutput, readWebpage } = await import('./reader-service.js');
     const content = await readWebpage(options.url, { providerDefaults });
-    if (options.format === 'json') {
-      process.stdout.write(`${JSON.stringify(content)}\n`);
-    } else if (options.format === 'markdown') {
-      process.stdout.write(`${renderReaderMarkdown(content)}\n`);
-    } else {
-      process.stdout.write(`${[content.title, ...content.paragraphs].join('\n\n')}\n`);
-    }
+    const formatted = formatReaderOutput(content, {
+      format: options.format,
+      maxChars: options.format === 'json' ? undefined : options.maxChars,
+      offset: options.format === 'json' ? undefined : options.offset,
+      includeMetaHeader: options.format === 'markdown' && options.meta,
+    });
+    process.stdout.write(`${formatted.text}\n`);
     return 0;
   }
 
   const { runMetasearch } = await import('./server-search.js');
   const rawResult = await runMetasearch({
     ...options.search,
+    includeSyntheticFallbacks: false,
     ...(options.policyOverrides ? { policyOverrides: options.policyOverrides } : {}),
     providerDefaults,
   });

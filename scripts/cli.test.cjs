@@ -158,6 +158,31 @@ test('CLI mcp speaks stdio NDJSON with exactly 4 tools and ignores notifications
   assert.match(stdoutLines[2].result.content[0].text, /"fusion"/);
 });
 
+test('CLI plugin print-config and install antigravity stage complete plugin bundle cleanly', async () => {
+  const printed = JSON.parse((await run('plugin', 'print-config', '--json')).stdout);
+  assert.ok(printed.mcpServers && printed.mcpServers.pharol);
+  assert.equal(printed.mcpServers.pharol.args[printed.mcpServers.pharol.args.length - 1], 'mcp');
+
+  const printedNpx = JSON.parse((await run('plugin', 'print-config', 'claude', '--npx', '--json')).stdout);
+  assert.equal(printedNpx.mcpServers.pharol.command, 'npx');
+
+  const pluginTarget = path.join(tempDir, 'installed-plugin');
+  const installed = JSON.parse((await run('plugin', 'install', 'antigravity', '--target', pluginTarget, '--json')).stdout);
+  assert.equal(installed.client, 'antigravity');
+  assert.equal(installed.targetDir, pluginTarget);
+  for (const rel of ['plugin.json', 'mcp_config.json', 'rules/AGENTS.md', 'skills/pharol/SKILL.md', 'skills/pharol/references/operators-and-engines.md']) {
+    assert.ok(fs.existsSync(path.join(pluginTarget, rel)), `missing ${rel}`);
+  }
+  const mcpCfg = JSON.parse(fs.readFileSync(path.join(pluginTarget, 'mcp_config.json'), 'utf8'));
+  assert.ok(mcpCfg.mcpServers?.pharol?.args?.includes('mcp'));
+});
+
+test('CLI read supports --max-chars and --offset pagination', async () => {
+  const url = 'https://example.org/reader-fixture';
+  const { stdout } = await run('read', '--format', 'markdown', '--max-chars', '60', '--offset', '0', url);
+  assert.ok(stdout.trim().length <= 65);
+});
+
 test('CLI usage errors write only to stderr and exit 2', async () => {
   const invalidCases = [
     ['search', '--json'],
