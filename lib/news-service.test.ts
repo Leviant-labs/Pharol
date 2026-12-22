@@ -4,9 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { searchNews } from './news-service';
+import { getRegionalWireFeeds } from './providers/news/regional-wires';
 import { clearSearchCache } from './server-cache';
 import { saveSearchProfile } from './search/profile';
 import { DEFAULT_SEARCH_PROFILE } from './search/profile-schema';
+import { GNewsUrlCache } from './search/storage';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pharol-news-test-'));
 const prevDataDir = process.env.PHAROL_DATA_DIR;
@@ -270,6 +272,152 @@ describe('news-service (Phase 3 keyless-first, logical domains & custom feed cap
       assert.ok(customReq);
       assert.equal(customReq.redirect, 'error');
       assert.ok(!seenFetchInits.some((r) => r.url.includes('127.0.0.1')));
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('default profile uses lazy-only GNews decode (0 Fbv4je RPCs), preserves sourceDomain, and applies GNewsUrlCache hits', async () => {
+    assert.equal(DEFAULT_SEARCH_PROFILE.news.googleNewsDecode, 'lazy-only');
+
+    const cache = new GNewsUrlCache();
+    await cache.setMany({ CBMiLazyCached: 'https://cached.example.org/lazy-story' }, Date.now());
+
+    const gnewsXml = `<rss version="2.0"><channel>
+      <item>
+        <title>Grid battery storage deployment reaches record quarter</title>
+        <link>https://news.google.com/rss/articles/CBMiLazyFresh?oc=5</link>
+        <source url="https://www.reuters.com">Reuters</source>
+        <pubDate>${new Date().toUTCString()}</pubDate>
+      </item>
+      <item>
+        <title>European parliamentary panel reviews AI compute standards</title>
+        <link>https://news.google.com/rss/articles/CBMiLazyCached?oc=5</link>
+        <source url="https://www.bbc.com">BBC</source>
+        <pubDate>${new Date().toUTCString()}</pubDate>
+      </item>
+    </channel></rss>`;
+
+    const origFetch = globalThis.fetch;
+    let decodePageCalls = 0;
+    let rpcCalls = 0;
+
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (u.startsWith('https://news.google.com/rss')) {
+        return new Response(gnewsXml, { status: 200, headers: { 'Content-Type': 'application/rss+xml' } });
+      }
+      if (u.startsWith('https://news.google.com/articles/')) {
+        decodePageCalls++;
+        return new Response('', { status: 500 });
+      }
+      if (u.includes('/_/DotsSplashUi/data/batchexecute')) {
+        rpcCalls++;
+        return new Response('', { status: 500 });
+      }
+      return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200 });
+    }) as unknown as typeof fetch;
+
+    try {
+      const res = await searchNews({
+        topic: 'TOP',
+        region: 'en-US',
+        policyOverrides: { engines: ['google-news'] },
+      });
+
+      assert.equal(decodePageCalls, 0);
+      assert.equal(rpcCalls, 0);
+
+      const fresh = res.items.find((it) => it.title.includes('Grid battery storage'));
+      const cached = res.items.find((it) => it.title.includes('European parliamentary panel'));
+      assert.ok(fresh);
+      assert.ok(cached);
+      assert.equal(fresh.url, 'https://news.google.com/rss/articles/CBMiLazyFresh?oc=5');
+      assert.equal(fresh.sourceDomain, 'reuters.com');
+      assert.equal(cached.url, 'https://cached.example.org/lazy-story');
+      assert.equal(cached.sourceDomain, 'bbc.com');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('coalesces 5 concurrent identical searchNews calls into 1 upstream batch, caches non-empty results, and isolates cache keys by tinyfishApiKey', async () => {
+    const wireFeedCount = getRegionalWireFeeds('en-US', 'TOP').length;
+    const expectedBatchSize = 1 + wireFeedCount;
+    const gnewsXml = `<rss version="2.0"><channel>
+      <item>
+        <title>Grid battery storage deployment reaches record quarter</title>
+        <link>https://news.google.com/rss/articles/CBMiSFresh?oc=5</link>
+        <source url="https://www.reuters.com">Reuters</source>
+        <pubDate>${new Date().toUTCString()}</pubDate>
+      </item>
+      <item>
+        <title>European parliamentary panel reviews AI compute standards</title>
+        <link>https://news.google.com/rss/articles/CBMiSCached?oc=5</link>
+        <source url="https://www.bbc.com">BBC</source>
+        <pubDate>${new Date().toUTCString()}</pubDate>
+      </item>
+    </channel></rss>`;
+
+    const origFetch = globalThis.fetch;
+    const fetchedUrls: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      fetchedUrls.push(u);
+      if (u.startsWith('https://news.google.com/rss')) {
+        return new Response(gnewsXml, { status: 200, headers: { 'Content-Type': 'application/rss+xml' } });
+      }
+      return new Response('<rss version="2.0"><channel></channel></rss>', { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const baseOptions = {
+      query: 'europe',
+      topic: 'TOP',
+      region: 'en-US' as const,
+      policyOverrides: { engines: ['google-news'], noAi: true },
+    };
+
+    try {
+      const batchA = await Promise.all(
+        Array.from({ length: 5 }, () =>
+          searchNews({ ...baseOptions, userConfig: { tinyfishApiKey: 'key-A' } })
+        )
+      );
+      assert.equal(
+        fetchedUrls.length,
+        expectedBatchSize,
+        '5 concurrent identical calls must coalesce into 1 upstream fetch batch'
+      );
+      assert.equal(
+        fetchedUrls.filter((u) => u.startsWith('https://news.google.com/rss')).length,
+        1
+      );
+      assert.ok(batchA.every((r) => r.items.length > 0));
+
+      const cachedHit = await searchNews({
+        ...baseOptions,
+        userConfig: { tinyfishApiKey: 'key-A' },
+      });
+      assert.ok(cachedHit.items.length > 0);
+      assert.equal(fetchedUrls.length, expectedBatchSize, 'subsequent call must hit newsCache');
+
+      const batchB = await searchNews({
+        ...baseOptions,
+        userConfig: { tinyfishApiKey: 'key-B' },
+      });
+      assert.ok(batchB.items.length > 0);
+      assert.equal(
+        fetchedUrls.length,
+        expectedBatchSize * 2,
+        'different tinyfishApiKey callers must use isolated cache keys'
+      );
+      assert.equal(
+        fetchedUrls.filter((u) => u.startsWith('https://news.google.com/rss')).length,
+        2
+      );
+
+      await searchNews({ ...baseOptions, userConfig: { tinyfishApiKey: 'key-A' } });
+      assert.equal(fetchedUrls.length, expectedBatchSize * 2);
     } finally {
       globalThis.fetch = origFetch;
     }

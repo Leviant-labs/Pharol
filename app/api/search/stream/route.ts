@@ -26,10 +26,17 @@ export async function GET(req: NextRequest) {
   const providerContext = requestProviderContext(req);
 
   const encoder = new TextEncoder();
+  const searchController = new AbortController();
+  const onRequestAbort = () => searchController.abort(req.signal.reason);
+  if (req.signal.aborted) {
+    searchController.abort(req.signal.reason);
+  } else {
+    req.signal.addEventListener('abort', onRequestAbort, { once: true });
+  }
+  let closed = false;
 
   const stream = new ReadableStream({
     async start(controller) {
-      let closed = false;
       const sendEvent = (event: string, data: unknown) => {
         if (closed) return;
         try {
@@ -51,6 +58,7 @@ export async function GET(req: NextRequest) {
           region,
           acceptLanguage,
           policyOverrides: parsedOverrides.overrides,
+          signal: searchController.signal,
           ...providerContext,
           onBatch: (partial) => {
             sendEvent('batch', partial);
@@ -62,11 +70,17 @@ export async function GET(req: NextRequest) {
           message: err instanceof Error ? err.message : 'Metasearch stream error',
         });
       } finally {
+        req.signal.removeEventListener('abort', onRequestAbort);
         if (!closed) {
           closed = true;
           controller.close();
         }
       }
+    },
+    cancel() {
+      closed = true;
+      searchController.abort(new Error('Client cancelled search stream'));
+      req.signal.removeEventListener('abort', onRequestAbort);
     },
   });
 

@@ -151,15 +151,83 @@ function buildRelatedQueries(
 
 async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = 3800) {
   const controller = new AbortController();
-  const id = setTimeout(() => controller.abort(), timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const onParentAbort = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    controller.abort();
+  };
+  if (options.signal?.aborted) {
+    controller.abort();
+  } else if (options.signal) {
+    options.signal.addEventListener('abort', onParentAbort, { once: true });
+  }
+  if (!controller.signal.aborted) {
+    timer = setTimeout(() => controller.abort(), Math.max(1, timeoutMs));
+  }
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, controller.signal])
+    : controller.signal;
   try {
     return await fetch(url, {
       ...options,
-      signal: controller.signal,
+      signal,
     });
   } finally {
-    clearTimeout(id);
+    if (timer) clearTimeout(timer);
+    options.signal?.removeEventListener('abort', onParentAbort);
   }
+}
+
+function raceWithBudget<T>(
+  promise: Promise<T>,
+  budgetMs: number,
+  signal?: AbortSignal
+): Promise<T | null> {
+  if (budgetMs <= 0 || signal?.aborted) {
+    promise.catch(() => {});
+    return Promise.resolve(null);
+  }
+  return new Promise<T | null>((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function cleanup() {
+      if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      signal?.removeEventListener('abort', onAbort);
+    }
+    function onAbort() {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(null);
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(null);
+    }, budgetMs);
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      }
+    );
+  });
 }
 
 async function callMcpSearchTool(
@@ -168,7 +236,8 @@ async function callMcpSearchTool(
   headers: Record<string, string>,
   toolName: string,
   toolArgs: Record<string, unknown>,
-  timeoutMs: number
+  timeoutMs: number,
+  signal?: AbortSignal
 ): Promise<string | null> {
   const res = await fetchWithTimeout(
     endpoint,
@@ -185,6 +254,7 @@ async function callMcpSearchTool(
         method: 'tools/call',
         params: { name: toolName, arguments: toolArgs },
       }),
+      ...(signal ? { signal } : {}),
     },
     timeoutMs
   );
@@ -209,6 +279,10 @@ export interface RunMetasearchOptions extends ProviderContext {
   newsAccess?: NewsAccessFilter;
   policyOverrides?: SearchPolicyOverrides;
   onBatch?: (partial: SearchResponse) => void;
+  /** Total request budget in ms (defaults by category). */
+  deadlineMs?: number;
+  /** Optional caller cancellation signal (e.g. HTTP request abort). */
+  signal?: AbortSignal;
 }
 
 export async function runMetasearch(options: RunMetasearchOptions): Promise<SearchResponse> {
@@ -234,6 +308,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
         timeRange: options.timeRange && options.timeRange !== 'all' ? options.timeRange : undefined,
         acceptLanguage: options.acceptLanguage,
         policyOverrides: options.policyOverrides,
+        signal: options.signal,
         userConfig: options.userConfig,
         providerDefaults: options.providerDefaults,
       });
@@ -418,44 +493,93 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
     return hydrated;
   }
 
+  const totalDeadlineMs =
+    options.deadlineMs ??
+    (effectiveCategory === 'code' || effectiveCategory === 'science' || effectiveCategory === 'news'
+      ? 7_500
+      : 6_000);
+  const deadlineAt = startTime + totalDeadlineMs;
+  const deadlineController = new AbortController();
+  const remainingBudgetMs = () => Math.max(0, deadlineAt - Date.now());
+  let finalized = false;
+  const onParentAbort = () => {
+    deadlineController.abort(options.signal?.reason ?? new Error('Request aborted'));
+  };
+  if (options.signal) {
+    if (options.signal.aborted) {
+      deadlineController.abort(options.signal.reason ?? new Error('Request aborted'));
+    } else {
+      options.signal.addEventListener('abort', onParentAbort, { once: true });
+    }
+  }
+  const deadlineTimer = setTimeout(() => {
+    deadlineController.abort(new Error('Search request deadline exceeded'));
+  }, Math.max(0, deadlineAt - Date.now()));
+  const cleanupDeadline = () => {
+    clearTimeout(deadlineTimer);
+    options.signal?.removeEventListener('abort', onParentAbort);
+    if (!deadlineController.signal.aborted) {
+      deadlineController.abort(new Error('Metasearch finalized'));
+    }
+  };
+  const budgetFetch = (url: string, init: RequestInit = {}, maxTimeoutMs = 3800) =>
+    fetchWithTimeout(
+      url,
+      {
+        ...init,
+        signal: init.signal
+          ? AbortSignal.any([init.signal, deadlineController.signal])
+          : deadlineController.signal,
+      },
+      Math.max(1, Math.min(maxTimeoutMs, remainingBudgetMs()))
+    );
+
   // Delegate full `news` category runs directly to `searchNews` (`lib/news-service.ts`)
   if (effectiveCategory === 'news') {
-    const newsResp = await searchNews({
-      query: effectiveNewsQuery,
-      topic: parsedQuery.newsTopic ?? options.newsTopic ?? 'TOP',
-      access: parsedQuery.newsAccess ?? options.newsAccess ?? 'free',
-      region: parsedQuery.regionOverride || options.region || 'auto',
-      timeRange: timeRange !== 'all' ? timeRange : undefined,
-      parsedQuery,
-      acceptLanguage: options.acceptLanguage,
-      policyOverrides: profileOverrides,
-      userConfig: options.userConfig,
-      providerDefaults: options.providerDefaults,
-    });
-    const usedKeyedNews = Boolean(
-      newsResp.engineHealth?.some((h) => h.tier === 'keyed' && (h.status === 'ok' || h.status === 'empty'))
-    );
-    const newsResponse: SearchResponse = {
-      query: rawQuery,
-      parsedQuery,
-      category: 'news',
-      results: newsResp.items,
-      totalResults: newsResp.items.length,
-      timeTakenMs: Date.now() - startTime,
-      instantAnswer: instantUtility,
-      relatedTopics: newsResp.clusters.slice(0, 6).map((c) => c.topic),
-      enginesUsed: newsResp.sourcesUsed,
-      page,
-      hasMore: false,
-      cacheHit: false,
-      engineHealth: newsResp.engineHealth ?? [],
-    };
-    options.onBatch?.(newsResponse);
-    setCachedSearchResponse(
-      usedKeyedNews && keyedCacheKey ? keyedCacheKey : keylessCacheKey,
-      newsResponse
-    );
-    return newsResponse;
+    try {
+      const newsResp = await searchNews({
+        query: effectiveNewsQuery,
+        topic: parsedQuery.newsTopic ?? options.newsTopic ?? 'TOP',
+        access: parsedQuery.newsAccess ?? options.newsAccess ?? 'free',
+        region: parsedQuery.regionOverride || options.region || 'auto',
+        timeRange: timeRange !== 'all' ? timeRange : undefined,
+        parsedQuery,
+        acceptLanguage: options.acceptLanguage,
+        profile,
+        signal: deadlineController.signal,
+        userConfig: options.userConfig,
+        providerDefaults: options.providerDefaults,
+      });
+      const usedKeyedNews = Boolean(
+        newsResp.engineHealth?.some((h) => h.tier === 'keyed' && (h.status === 'ok' || h.status === 'empty'))
+      );
+      const newsResponse: SearchResponse = {
+        query: rawQuery,
+        parsedQuery,
+        category: 'news',
+        results: newsResp.items,
+        totalResults: newsResp.items.length,
+        timeTakenMs: Date.now() - startTime,
+        instantAnswer: instantUtility,
+        relatedTopics: newsResp.clusters.slice(0, 6).map((c) => c.topic),
+        enginesUsed: newsResp.sourcesUsed,
+        page,
+        hasMore: false,
+        cacheHit: false,
+        engineHealth: newsResp.engineHealth ?? [],
+      };
+      options.onBatch?.(newsResponse);
+      if (!options.signal?.aborted) {
+        setCachedSearchResponse(
+          usedKeyedNews && keyedCacheKey ? keyedCacheKey : keylessCacheKey,
+          newsResponse
+        );
+      }
+      return newsResponse;
+    } finally {
+      finalized = true;
+      cleanupDeadline();
+    }
   }
 
   const enginesUsed: string[] = [];
@@ -467,6 +591,14 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
   let newsHighlights: SearchResult[] = [];
   let relatedTopics: string[] = [];
   let usedKeyedProvenance = false;
+
+  const coreTasks: Promise<unknown>[] = [];
+  const supplementalTasks: Promise<unknown>[] = [];
+  const scheduleSupplemental = (task: Promise<unknown>): Promise<unknown> => {
+    const guarded = task.catch(() => {});
+    supplementalTasks.push(guarded);
+    return guarded;
+  };
 
   const trackEngine = async (
     engineId: string,
@@ -503,8 +635,8 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       if (count > 0 && !enginesUsed.includes(engineId)) {
         enginesUsed.push(engineId);
       }
-      if (options.onBatch && count > 0) {
-        options.onBatch(buildSnapshot(false));
+      if (count > 0) {
+        emitBatch();
       }
     } catch (err) {
       const isQuota =
@@ -535,6 +667,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
     const adapter = ALL_MODULAR_ADAPTERS.get(engineId);
     if (!adapter) return;
     const t0 = Date.now();
+    const slotDeadlineMs = Math.max(0, Math.min(4_500, remainingBudgetMs()));
     const res = await executeWithKeylessFirst(
       [engineId],
       [engineId],
@@ -546,13 +679,19 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
         page,
         parsedQuery,
         ...extraCtx,
+        signal: extraCtx.signal ?? deadlineController.signal,
       },
       async (id, attemptCtx) => {
         const target = ALL_MODULAR_ADAPTERS.get(id);
         if (!target) return { status: 'unsupported', data: [], tier: attemptCtx.tier };
         return target.run(effectiveQuery, attemptCtx);
       },
-      { providerConfig: providers, maxTier1Attempts: 1, maxTier2Attempts: 1 }
+      {
+        providerConfig: providers,
+        maxTier1Attempts: 1,
+        maxTier2Attempts: 1,
+        slotDeadlineMs,
+      }
     );
     if (res.usedKeyed) usedKeyedProvenance = true;
     const lastAttempt = res.attempts[res.attempts.length - 1];
@@ -570,7 +709,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
         durationMs: Date.now() - t0,
         tier: resolvedTier,
       });
-      if (options.onBatch) options.onBatch(buildSnapshot(false));
+      emitBatch();
     } else {
       const st =
         res.attempts.length === 0 && isCooldownActive(engineId, 'keyless')
@@ -595,14 +734,22 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
     poolConfig: AiPoolConfig | undefined,
     categoryForResult: SearchCategory,
     extraCtx: Partial<Omit<AdapterExecutionContext, 'tier' | 'apiKey'>> = {},
-    excludeProviderIds?: ReadonlySet<string>
+    excludeProviderIds?: ReadonlySet<string>,
+    slotDeadlineOverrideMs?: number
   ): Promise<{ providerId: string | null; count: number }> => {
     if (!poolConfig || poolConfig.slots <= 0) {
       return { providerId: null, count: 0 };
     }
+    const effectiveSlotDeadlineMs = Math.max(
+      0,
+      Math.min(poolConfig.slotDeadlineMs, slotDeadlineOverrideMs ?? remainingBudgetMs())
+    );
+    if (effectiveSlotDeadlineMs <= 0) {
+      return { providerId: null, count: 0 };
+    }
     const t0 = Date.now();
     const res = await executeAiPoolSlot<SearchResult[]>(
-      poolConfig,
+      { ...poolConfig, slotDeadlineMs: effectiveSlotDeadlineMs },
       effectiveQuery,
       {
         category: categoryForResult,
@@ -611,6 +758,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
         page,
         parsedQuery,
         ...extraCtx,
+        signal: extraCtx.signal ?? deadlineController.signal,
       },
       ALL_MODULAR_ADAPTERS,
       {
@@ -652,7 +800,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
         durationMs: Date.now() - t0,
         tier: res.tier ?? undefined,
       });
-      if (options.onBatch) options.onBatch(buildSnapshot(false));
+      emitBatch();
       return { providerId: res.providerId, count: res.outcome.data.length };
     }
     if (res.providerId && res.outcome) {
@@ -821,8 +969,13 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
     };
   };
 
-  if (instantUtility && options.onBatch) {
+  const emitBatch = (): void => {
+    if (!options.onBatch || finalized || deadlineController.signal.aborted) return;
     options.onBatch(buildSnapshot(false));
+  };
+
+  if (instantUtility) {
+    emitBatch();
   }
 
   // 1. Wikipedia Knowledge Box & Search Results (region-aware wiki language with English fallback)
@@ -839,7 +992,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
         const wikiSummaryUrl = `https://${langCode}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(
           titleCandidate.replace(/ /g, '_')
         )}`;
-        const res = await fetchWithTimeout(
+        const res = await budgetFetch(
           wikiSummaryUrl,
           { headers: { 'User-Agent': 'Pharol/1.0 (metasearch)' } },
           2800
@@ -875,7 +1028,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
           const mediaUrl = `https://${langCode}.wikipedia.org/api/rest_v1/page/media-list/${encodeURIComponent(
             pageTitle.replace(/ /g, '_')
           )}`;
-          const res = await fetchWithTimeout(
+          const res = await budgetFetch(
             mediaUrl,
             { headers: { 'User-Agent': 'Pharol/1.0 (metasearch)' } },
             2000
@@ -929,7 +1082,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
         try {
           let qid: string | undefined = data.wikibase_item;
           if (!qid) {
-            const wdSearchRes = await fetchWithTimeout(
+            const wdSearchRes = await budgetFetch(
               `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(
                 data.title || cleanQ
               )}&language=${langCode}&limit=1&format=json`,
@@ -942,7 +1095,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
             }
           }
           if (qid) {
-            const wdEntRes = await fetchWithTimeout(
+            const wdEntRes = await budgetFetch(
               `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(
                 qid
               )}&props=claims&format=json`,
@@ -986,23 +1139,12 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
         }
       };
 
-      let hit: { data: any; langCode: string } | null = null;
-      if (page === 1) {
-        hit = await tryWikiSummary(primaryLang, cleanQ);
-        if (!hit && primaryLang !== 'en') {
-          hit = await tryWikiSummary('en', cleanQ);
-        }
-        if (hit) {
-          await populateKnowledgeBoxFromHit(hit);
-        }
-      }
-
       const srOffset = (page - 1) * 5;
       const searchWikiLang = async (langCode: string) => {
         const searchApiUrl = `https://${langCode}.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
           cleanQ
         )}&gsrlimit=5&gsroffset=${srOffset}&prop=extracts|pageimages|info&inprop=url&exintro=1&explaintext=1&exchars=260&pithumbsize=320&format=json&origin=*`;
-        const srRes = await fetchWithTimeout(
+        const srRes = await budgetFetch(
           searchApiUrl,
           { headers: { 'User-Agent': 'Pharol/1.0 (metasearch)' } },
           2600
@@ -1012,6 +1154,20 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
         const pagesObj = srData.query?.pages || {};
         return Object.values(pagesObj).sort((a: any, b: any) => (a.index ?? 99) - (b.index ?? 99)) as any[];
       };
+
+      // Start exact-title summary fetch and normal Wikipedia search concurrently
+      const exactSummaryPromise: Promise<{ data: any; langCode: string } | null> =
+        page === 1
+          ? (async () => {
+              try {
+                const primaryHit = await tryWikiSummary(primaryLang, cleanQ);
+                if (primaryHit || primaryLang === 'en') return primaryHit;
+                return await tryWikiSummary('en', cleanQ);
+              } catch {
+                return null;
+              }
+            })()
+          : Promise.resolve(null);
 
       let wikiPages = await searchWikiLang(primaryLang);
       let usedLang = primaryLang;
@@ -1041,14 +1197,29 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
         count++;
       }
 
-      // If exact-title summary missed, resolve KnowledgeBox from the top Wikipedia search hit
-      if (page === 1 && !hit && wikiPages.length > 0) {
-        const topTitle = wikiPages[0].title;
-        if (topTitle) {
-          const resolvedHit = await tryWikiSummary(usedLang, topTitle);
-          if (resolvedHit) {
-            await populateKnowledgeBoxFromHit(resolvedHit);
+      // Enrich the KnowledgeBox (Commons gallery + Wikidata) as non-gating supplemental work.
+      if (page === 1 && remainingBudgetMs() > 0) {
+        const kbEnrichment = (async () => {
+          const hit = await exactSummaryPromise;
+          if (hit) {
+            await populateKnowledgeBoxFromHit(hit);
+            if (knowledgeBox) emitBatch();
+            return;
           }
+          if (wikiPages.length > 0) {
+            const topTitle = wikiPages[0].title;
+            if (topTitle) {
+              const resolvedHit = await tryWikiSummary(usedLang, topTitle);
+              if (resolvedHit) {
+                await populateKnowledgeBoxFromHit(resolvedHit);
+                if (knowledgeBox) emitBatch();
+              }
+            }
+          }
+        })().catch(() => {});
+        const kbBudgetMs = Math.min(1_800, remainingBudgetMs());
+        if (kbBudgetMs > 0) {
+          scheduleSupplemental(raceWithBudget(kbEnrichment, kbBudgetMs, deadlineController.signal));
         }
       }
 
@@ -1067,7 +1238,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
     await Promise.allSettled([
       isEngineEnabled('bing-news')
         ? trackEngine('bing-news', 'Bing News', async () => {
-            const res = await fetchWithTimeout(
+            const res = await budgetFetch(
               `https://www.bing.com/news/search?q=${encodeURIComponent(
                 newsQuery
               )}&format=rss&cc=${encodeURIComponent(regionProfile.bingCc)}&setlang=${encodeURIComponent(
@@ -1131,7 +1302,8 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
               decodeMode: 'off',
               maxDecodes: 0,
               maxItems: 8,
-              timeoutMs: 2800,
+              timeoutMs: Math.max(1, Math.min(2800, remainingBudgetMs())),
+              signal: deadlineController.signal,
             });
             const filtered = gItems.filter(
               (candidate) => sportsIntent || classifySportsNewsItem(candidate) === 'general'
@@ -1164,13 +1336,15 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
         return deepWikiStructureCache.get(slug) ?? null;
       }
       try {
+        const probeBudgetMs = Math.max(1, Math.min(2400, remainingBudgetMs()));
         const structureText = await callMcpSearchTool(
           'deepwiki',
           'https://mcp.deepwiki.com/mcp',
           {},
           'read_wiki_structure',
           { repoName: slug },
-          2400
+          probeBudgetMs,
+          deadlineController.signal
         );
         const valid =
           structureText && !isDeepWikiErrorText(structureText) ? structureText : null;
@@ -1190,26 +1364,11 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       }
       await trackEngine('github', 'GitHub', async () => {
         const ghUrl = `https://api.github.com/search/repositories?q=${encodeURIComponent(cleanQ)}&per_page=8&page=${page}`;
-        const ghRes = await fetchWithTimeout(ghUrl, { headers: ghHeaders }, 2800);
+        const ghRes = await budgetFetch(ghUrl, { headers: ghHeaders }, 2800);
         checkQuotaResponse('github', ghRes);
         if (!ghRes.ok) return 0;
         const ghData = await ghRes.json();
         const items = Array.isArray(ghData.items) ? ghData.items : [];
-        const dwProbeCap = effectiveCategory === 'code' ? 2 : 1;
-
-        if (
-          isEngineEnabled('deepwiki', 'code') &&
-          page === 1 &&
-          items.length > 0 &&
-          (effectiveCategory === 'code' || Boolean(searchIntent.repoSlug))
-        ) {
-          await Promise.allSettled(
-            items
-              .slice(0, dwProbeCap)
-              .filter((it: any) => Boolean(it?.full_name))
-              .map((it: any) => probeDeepWikiStructure(it.full_name))
-          );
-        }
 
         for (let i = 0; i < items.length; i++) {
           const item = items[i];
@@ -1224,7 +1383,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
             : undefined;
           const wikiLinks = buildRepoWikiLinks(item.full_name, trustedOpenDeepWiki || undefined, {
             stars: item.stargazers_count,
-            deepWikiVerified: verifiedDW,
+            ...(verifiedDW !== undefined ? { deepWikiVerified: verifiedDW } : {}),
           });
           const wikiUrls =
             wikiLinks.deepwiki || wikiLinks.googleCodeWiki || wikiLinks.openDeepWiki
@@ -1310,24 +1469,33 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
         trackEngine('context7', 'Context7 Docs', async () => {
           const c7Headers: Record<string, string> = c7Key ? { Authorization: `Bearer ${c7Key}` } : {};
           const libTerm = cleanQ.split(/\s+/).slice(0, 2).join(' ');
+          const pairBudgetMs = Math.min(4_200, remainingBudgetMs());
+          if (pairBudgetMs <= 0) return 0;
+          const pairDeadlineAt = Date.now() + pairBudgetMs;
+          const resolveTimeoutMs = Math.max(1, Math.min(3200, pairDeadlineAt - Date.now()));
           const resolveText = await callMcpSearchTool(
             'context7',
             'https://mcp.context7.com/mcp',
             c7Headers,
             'resolve-library-id',
             { libraryName: libTerm, query: cleanQ },
-            3200
+            resolveTimeoutMs,
+            deadlineController.signal
           );
           const resolved = resolveText ? parseContext7ResolveResponse(resolveText) : null;
           if (!resolved) return 0;
 
+          const docsRemainingMs = pairDeadlineAt - Date.now();
+          if (docsRemainingMs < 800) return 0;
+          const docsTimeoutMs = Math.max(1, Math.min(3600, docsRemainingMs));
           const docsText = await callMcpSearchTool(
             'context7',
             'https://mcp.context7.com/mcp',
             c7Headers,
             'query-docs',
             { libraryId: resolved.id, query: cleanQ },
-            3600
+            docsTimeoutMs,
+            deadlineController.signal
           );
           if (!docsText) return 0;
           const fallbackUrl = `https://context7.com${resolved.id.startsWith('/') ? resolved.id : `/${resolved.id}`}`;
@@ -1360,7 +1528,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       subTasks.push(
         trackEngine('mdn', 'MDN Web Docs', async () => {
           const mdnUrl = `https://developer.mozilla.org/api/v1/search?q=${encodeURIComponent(cleanQ)}&locale=en-US&page=${page}`;
-          const res = await fetchWithTimeout(mdnUrl, {}, 2600);
+          const res = await budgetFetch(mdnUrl, {}, 2600);
           if (!res.ok) return 0;
           const data = await res.json();
           const docs = Array.isArray(data.documents) ? data.documents.slice(0, 5) : [];
@@ -1393,7 +1561,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       subTasks.push(
         trackEngine('npm', 'npm Registry', async () => {
           const npmUrl = `https://registry.npmjs.org/-/v1/search?text=${encodeURIComponent(cleanQ)}&size=4&from=${(page - 1) * 4}`;
-          const res = await fetchWithTimeout(npmUrl, {}, 2600);
+          const res = await budgetFetch(npmUrl, {}, 2600);
           if (!res.ok) return 0;
           const data = await res.json();
           const objs = Array.isArray(data.objects) ? data.objects : [];
@@ -1432,7 +1600,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       subTasks.push(
         trackEngine('crates', 'Crates.io', async () => {
           const cratesUrl = `https://crates.io/api/v1/crates?q=${encodeURIComponent(cleanQ)}&per_page=4&page=${page}`;
-          const res = await fetchWithTimeout(cratesUrl, { headers: { 'User-Agent': 'Pharol/1.0 (metasearch)' } }, 2600);
+          const res = await budgetFetch(cratesUrl, { headers: { 'User-Agent': 'Pharol/1.0 (metasearch)' } }, 2600);
           if (!res.ok) return 0;
           const data = await res.json();
           const list = Array.isArray(data.crates) ? data.crates : [];
@@ -1471,7 +1639,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       if (firstToken && firstToken.length >= 2) {
         subTasks.push(
           trackEngine('pypi', 'PyPI', async () => {
-            const res = await fetchWithTimeout(`https://pypi.org/pypi/${encodeURIComponent(firstToken)}/json`, {}, 2200);
+            const res = await budgetFetch(`https://pypi.org/pypi/${encodeURIComponent(firstToken)}/json`, {}, 2200);
             if (!res.ok) return 0;
             const data = await res.json();
             const info = data?.info;
@@ -1504,7 +1672,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
           const soUrl = `https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=relevance&q=${encodeURIComponent(
             cleanQ
           )}&page=${page}&pagesize=8&site=stackoverflow`;
-          const soRes = await fetchWithTimeout(soUrl, { headers: { 'Accept-Encoding': 'gzip' } }, 2800);
+          const soRes = await budgetFetch(soUrl, { headers: { 'Accept-Encoding': 'gzip' } }, 2800);
           if (!soRes.ok) return 0;
           const soData = await soRes.json();
           const items = Array.isArray(soData.items) ? soData.items.slice(0, 8) : [];
@@ -1557,7 +1725,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
           const hnUrl = `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(
             cleanQ
           )}&tags=story&hitsPerPage=8&page=${page - 1}${dateFilter}`;
-          const hnRes = await fetchWithTimeout(hnUrl, {}, 2800);
+          const hnRes = await budgetFetch(hnUrl, {}, 2800);
           if (!hnRes.ok) return 0;
           const hnData = await hnRes.json();
           const hits = Array.isArray(hnData.hits) ? hnData.hits : [];
@@ -1591,6 +1759,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
     // 7H. Repo-Aware DeepWiki, Google Code Wiki, GitMCP & Trusted Self-Hosted OpenDeepWiki
     const repoEnrichmentTask = (async () => {
       await githubPromise;
+      if (remainingBudgetMs() <= 0) return;
       const targetSlug = discoveredRepoSlugs[0];
       const followUps: Promise<void>[] = [];
 
@@ -1681,11 +1850,15 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       }
 
       if (followUps.length > 0) {
-        await Promise.allSettled(followUps);
+        await raceWithBudget(
+          Promise.allSettled(followUps),
+          remainingBudgetMs(),
+          deadlineController.signal
+        );
       }
     })();
 
-    subTasks.push(repoEnrichmentTask);
+    scheduleSupplemental(repoEnrichmentTask);
     await Promise.allSettled(subTasks);
   };
 
@@ -1693,38 +1866,69 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
   const academicConceptTask = async () => {
     if (page > 1) return;
     const primaryLang = regionProfile.wikiLang || 'en';
+    const oaBudgetMs = Math.min(2800, remainingBudgetMs());
     const [oaTopicRes, wikiRes, sepRes] = await Promise.allSettled([
-      isEngineEnabled('openalex', 'science')
+      isEngineEnabled('openalex', 'science') && oaBudgetMs > 0
         ? openAlexGet(
             'topics',
             { search: cleanQ, per_page: '2' },
             providers.openAlexApiKey,
-            2800,
+            Math.max(200, oaBudgetMs),
             { strategy: profile.categories.science.aiPool?.strategy ?? 'keyless-first' }
           )
         : Promise.resolve(null),
       (async () => {
-        const tryLang = async (lang: string) => {
-          const sr = await fetchWithTimeout(
-            `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQ)}&srlimit=1&format=json`,
-            { headers: { 'User-Agent': 'Pharol/1.0 (metasearch)' } },
-            2200
-          );
-          if (!sr.ok) return null;
-          const srJson = await sr.json();
-          const title = srJson?.query?.search?.[0]?.title || cleanQ;
-          const sum = await fetchWithTimeout(
-            `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}`,
-            { headers: { 'User-Agent': 'Pharol/1.0 (metasearch)' } },
-            2400
-          );
-          if (!sum.ok) return null;
-          const data = await sum.json();
-          return data?.type === 'standard' && data.extract ? { data, lang } : null;
+        const fetchExactSummary = async (lang: string, title: string) => {
+          try {
+            const sum = await budgetFetch(
+              `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}`,
+              { headers: { 'User-Agent': 'Pharol/1.0 (metasearch)' } },
+              2400
+            );
+            if (!sum.ok) return null;
+            const data = await sum.json();
+            return data?.type === 'standard' && data.extract ? { data, lang } : null;
+          } catch {
+            return null;
+          }
         };
-        return (await tryLang('en')) || (primaryLang !== 'en' ? await tryLang(primaryLang) : null);
+        const fetchSearchTitle = async (lang: string): Promise<string | null> => {
+          try {
+            const sr = await budgetFetch(
+              `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleanQ)}&srlimit=1&format=json`,
+              { headers: { 'User-Agent': 'Pharol/1.0 (metasearch)' } },
+              2200
+            );
+            if (!sr.ok) return null;
+            const srJson = await sr.json();
+            return srJson?.query?.search?.[0]?.title || cleanQ;
+          } catch {
+            return null;
+          }
+        };
+        const tryLang = async (lang: string) => {
+          if (remainingBudgetMs() <= 0) return null;
+          const [searchTitle, exactSummary] = await Promise.all([
+            fetchSearchTitle(lang),
+            fetchExactSummary(lang, cleanQ),
+          ]);
+          const topTitle = searchTitle || cleanQ;
+          if (topTitle.toLowerCase() === cleanQ.toLowerCase()) {
+            return exactSummary;
+          }
+          return await fetchExactSummary(lang, topTitle);
+        };
+        const enResult = await tryLang('en');
+        if (enResult || primaryLang === 'en') return enResult;
+        const retryBudgetMs = Math.min(2_000, remainingBudgetMs());
+        if (retryBudgetMs < 600) return null;
+        return await raceWithBudget(
+          tryLang(primaryLang),
+          retryBudgetMs,
+          deadlineController.signal
+        );
       })(),
-      fetchWithTimeout(
+      budgetFetch(
         `https://plato.stanford.edu/search/searcher.py?query=${encodeURIComponent(cleanQ)}`,
         { headers: { 'User-Agent': BROWSER_UA } },
         2400
@@ -1825,6 +2029,8 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
           'openalex',
           'OpenAlex',
           async () => {
+            const openAlexBudgetMs = Math.min(3500, remainingBudgetMs());
+            if (openAlexBudgetMs <= 0) return 0;
             const data = await openAlexGet(
               'works',
               {
@@ -1834,7 +2040,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
                 ...(parsedQuery.bang?.sectionHint === 'datasets' ? { filter: 'type:dataset' } : {}),
               },
               providers.openAlexApiKey,
-              3500,
+              Math.max(200, openAlexBudgetMs),
               { strategy: sciStrategy }
             );
             if (providers.openAlexApiKey && isCooldownActive('openalex', 'keyless')) {
@@ -1863,7 +2069,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
           const s2Url = `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(
             cleanQ
           )}&limit=8&offset=${offset}&fields=title,url,abstract,year,citationCount,authors,venue,openAccessPdf,tldr,externalIds`;
-          const res = await fetchWithTimeout(
+          const res = await budgetFetch(
             s2Url,
             { headers: s2Key ? { 'x-api-key': s2Key } : {} },
             3200
@@ -1911,7 +2117,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
           const oaGraphUrl = `https://api.openaire.eu/graph/v1/researchProducts?search=${encodeURIComponent(
             cleanQ
           )}&pageSize=8&page=${page}`;
-          const res = await fetchWithTimeout(oaGraphUrl, {}, 3400);
+          const res = await budgetFetch(oaGraphUrl, {}, 3400);
           if (!res.ok) return 0;
           const data = await res.json();
           const list = Array.isArray(data.results) ? data.results : [];
@@ -1957,7 +2163,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
           const epmcUrl = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(
             cleanQ
           )}&format=json&resultType=core&pageSize=8&page=${page}`;
-          const res = await fetchWithTimeout(epmcUrl, {}, 3500);
+          const res = await budgetFetch(epmcUrl, {}, 3500);
           if (!res.ok) return 0;
           const data = await res.json();
           const list = data.resultList?.result || [];
@@ -2008,7 +2214,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
           const esearchUrl = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term=${encodeURIComponent(
             cleanQ
           )}&retmode=json&retmax=6&retstart=${retstart}&sort=relevance`;
-          const sRes = await fetchWithTimeout(esearchUrl, {}, 3000);
+          const sRes = await budgetFetch(esearchUrl, {}, 3000);
           if (!sRes.ok) return 0;
           const sData = await sRes.json();
           const ids: string[] = sData.esearchresult?.idlist || [];
@@ -2017,7 +2223,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
           const sumUrl = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&id=${ids.join(
             ','
           )}&retmode=json`;
-          const sumRes = await fetchWithTimeout(sumUrl, {}, 3000);
+          const sumRes = await budgetFetch(sumUrl, {}, 3000);
           if (!sumRes.ok) return 0;
           const sumData = await sumRes.json();
           const resultObj = sumData.result || {};
@@ -2069,7 +2275,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
           const halUrl = `https://api.archives-ouvertes.fr/search/?q=${encodeURIComponent(
             cleanQ
           )}&wt=json&rows=6&start=${start}&fl=docid,title_s,uri_s,abstract_s,authFullName_s,publicationDateY_i,doiId_s,journalTitle_s,fileMain_s`;
-          const res = await fetchWithTimeout(halUrl, {}, 3000);
+          const res = await budgetFetch(halUrl, {}, 3000);
           if (!res.ok) return 0;
           const data = await res.json();
           const docs = data.response?.docs || [];
@@ -2110,7 +2316,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
         trackEngine('crossref', 'CrossRef', async () => {
           const offset = (page - 1) * 8;
           const crUrl = `https://api.crossref.org/works?query=${encodeURIComponent(cleanQ)}&rows=8&offset=${offset}`;
-          const crRes = await fetchWithTimeout(
+          const crRes = await budgetFetch(
             crUrl,
             { headers: { 'User-Agent': 'Pharol/1.0 (mailto:research@pharol.search)' } },
             3200
@@ -2163,7 +2369,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
           const arxivUrl = `https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(
             cleanQ
           )}&start=${start}&max_results=8`;
-          const res = await fetchWithTimeout(arxivUrl, {}, 3500);
+          const res = await budgetFetch(arxivUrl, {}, 3500);
           if (res.status === 403 || res.status === 429) {
             recordCooldown('arxiv', 'keyless', ARXIV_403_MS);
             return 0;
@@ -2216,7 +2422,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       paperTasks.push(
         trackEngine('inspire', 'INSPIRE-HEP', async () => {
           const insUrl = `https://inspirehep.net/api/literature?q=${encodeURIComponent(cleanQ)}&size=6&page=${page}`;
-          const res = await fetchWithTimeout(insUrl, {}, 3200);
+          const res = await budgetFetch(insUrl, {}, 3200);
           if (!res.ok) return 0;
           const data = await res.json();
           const hits = Array.isArray(data?.hits?.hits) ? data.hits.hits : [];
@@ -2263,7 +2469,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
           const dcTypeParam =
             parsedQuery.bang?.sectionHint === 'datasets' ? '&resource-type-id=dataset' : '';
           const dcUrl = `https://api.datacite.org/dois?query=${encodeURIComponent(cleanQ)}&page[size]=6&page[number]=${page}${dcTypeParam}`;
-          const res = await fetchWithTimeout(dcUrl, {}, 3200);
+          const res = await budgetFetch(dcUrl, {}, 3200);
           if (!res.ok) return 0;
           const data = await res.json();
           const list = Array.isArray(data?.data) ? data.data : [];
@@ -2306,7 +2512,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       paperTasks.push(
         trackEngine('core', 'CORE Open Access', async () => {
           const offset = (page - 1) * 6;
-          const res = await fetchWithTimeout(
+          const res = await budgetFetch(
             `https://api.core.ac.uk/v3/search/works?q=${encodeURIComponent(cleanQ)}&limit=6&offset=${offset}`,
             { headers: { Authorization: `Bearer ${coreKey}` } },
             3400
@@ -2395,7 +2601,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       imgTasks.push(
         trackEngine('openverse', 'Openverse', async () => {
           const ovUrl = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(cleanQ)}&page_size=18&page=${page}`;
-          const ovRes = await fetchWithTimeout(
+          const ovRes = await budgetFetch(
             ovUrl,
             { headers: { 'User-Agent': 'SearXMinimal-Metasearch' } },
             3500
@@ -2436,7 +2642,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
           const wmUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
             cleanQ
           )}&gsrnamespace=6&gsroffset=${gsrOffset}&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=600&format=json&origin=*`;
-          const wmRes = await fetchWithTimeout(wmUrl, {}, 2800);
+          const wmRes = await budgetFetch(wmUrl, {}, 2800);
           if (!wmRes.ok) return 0;
           const wmData = await wmRes.json();
           const pages = wmData.query?.pages || {};
@@ -2501,7 +2707,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
           const iaUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
             cleanQ
           )}+AND+mediatype:movies&fl[]=identifier,title,description,downloads,date&output=json&rows=10&page=${page}`;
-          const iaRes = await fetchWithTimeout(iaUrl, {}, 3000);
+          const iaRes = await budgetFetch(iaUrl, {}, 3000);
           if (!iaRes.ok) return 0;
           const iaData = await iaRes.json();
           const docs = iaData.response?.docs || [];
@@ -2534,7 +2740,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
         trackEngine('youtube', 'YouTube', async () => {
           if (page > 1) return 0;
           const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanQ)}`;
-          const ytRes = await fetchWithTimeout(
+          const ytRes = await budgetFetch(
             ytUrl,
             { headers: { 'User-Agent': BROWSER_UA, 'Accept-Language': 'en-US,en;q=0.9' } },
             3200
@@ -2577,30 +2783,31 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
   };
 
   // Run tasks for the effective category
-  const tasks: Promise<void>[] = [];
   if (effectiveCategory === 'images') {
-    tasks.push(imagesTask());
+    coreTasks.push(imagesTask());
   } else if (effectiveCategory === 'videos') {
-    tasks.push(videosTask());
+    coreTasks.push(videosTask());
   } else if (effectiveCategory === 'code') {
-    tasks.push(codeTask());
+    coreTasks.push(codeTask());
   } else if (effectiveCategory === 'science') {
-    tasks.push(scienceTask());
-    if (options.includeConceptOverview !== false) tasks.push(academicConceptTask());
+    coreTasks.push(scienceTask());
+    if (options.includeConceptOverview !== false) {
+      scheduleSupplemental(academicConceptTask());
+    }
   } else if (allowedEngines !== null) {
     if (isEngineEnabled('wikipedia', 'all')) {
-      tasks.push(wikiTask());
+      coreTasks.push(wikiTask());
     }
     for (const [id] of ALL_MODULAR_ADAPTERS) {
       if (id === 'grep-app') continue;
       if (isEngineEnabled(id, 'all')) {
         const label = getProviderSpec(id)?.label ?? id;
         const strat = id === 'duckduckgo' ? 'keyless-only' : categoryStrategy;
-        tasks.push(runAdapterWithPolicy(id, label, 'all', strat));
+        coreTasks.push(runAdapterWithPolicy(id, label, 'all', strat));
       }
     }
     if (isEngineEnabled('bing-news', 'all') || isEngineEnabled('google-news', 'all')) {
-      tasks.push(newsHighlightsTask());
+      scheduleSupplemental(newsHighlightsTask());
     }
     const codeEngineIds = [
       'github',
@@ -2617,7 +2824,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       'firecrawl-dev',
     ];
     if (codeEngineIds.some((id) => allowedEngines.has(id))) {
-      tasks.push(codeTask());
+      coreTasks.push(codeTask());
     }
     const scienceEngineIds = [
       'openalex',
@@ -2633,13 +2840,13 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
       'core',
     ];
     if (scienceEngineIds.some((id) => allowedEngines.has(id))) {
-      tasks.push(scienceTask());
+      coreTasks.push(scienceTask());
     }
     if (allowedEngines.has('openverse') || allowedEngines.has('wikimedia')) {
-      tasks.push(imagesTask());
+      coreTasks.push(imagesTask());
     }
     if (allowedEngines.has('youtube') || allowedEngines.has('internet-archive')) {
-      tasks.push(videosTask());
+      coreTasks.push(videosTask());
     }
   } else {
     const allAiPool = profile.categories.all.aiPool;
@@ -2667,7 +2874,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
         (allAiPool?.slots ?? 0) > 0 &&
         allAiPool?.expandOnCoreFailure &&
         allAiPool.coreFailureSubstitute &&
-        4500 - (Date.now() - startTime) >= 1500
+        remainingBudgetMs() >= 1_500
       ) {
         const slot1Res = await slot1Promise;
         const exclude = new Set<string>(slot1Res.providerId ? [slot1Res.providerId] : []);
@@ -2684,7 +2891,8 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
             },
             'all',
             {},
-            exclude
+            exclude,
+            Math.min(allAiPool.slotDeadlineMs, remainingBudgetMs())
           );
         }
       }
@@ -2712,33 +2920,58 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
               },
               'all',
               {},
-              exclude
+              exclude,
+              Math.min(allAiPool.slotDeadlineMs, remainingBudgetMs())
             );
           })()
         : Promise.resolve();
 
     if (isEngineEnabled('wikipedia', 'all')) {
-      tasks.push(wikiTask());
+      coreTasks.push(wikiTask());
     }
-    tasks.push(ddgWithSubstituteTask, immediateSubstituteTask);
+    coreTasks.push(ddgWithSubstituteTask, immediateSubstituteTask);
     if (isEngineEnabled('marginalia', 'all')) {
-      tasks.push(runAdapterWithPolicy('marginalia', 'Marginalia', 'all', categoryStrategy));
+      coreTasks.push(runAdapterWithPolicy('marginalia', 'Marginalia', 'all', categoryStrategy));
     }
-    tasks.push(slot1Promise.then(() => undefined));
+    coreTasks.push(slot1Promise.then(() => undefined));
     if (page === 1) {
-      tasks.push(newsHighlightsTask());
+      scheduleSupplemental(newsHighlightsTask());
     }
     if (Boolean(profile.categories.all.intentGating) && searchIntent.isCode) {
-      tasks.push(codeTask());
+      coreTasks.push(codeTask());
     }
     if (searchIntent.isScience) {
-      tasks.push(scienceTask());
+      coreTasks.push(scienceTask());
     }
   }
 
-  await Promise.allSettled(tasks);
-  const finalResponse = buildSnapshot(true);
-  const writeKey = usedKeyedProvenance && keyedCacheKey ? keyedCacheKey : keylessCacheKey;
-  setCachedSearchResponse(writeKey, finalResponse);
-  return finalResponse;
+  try {
+    // Core queries are bounded by the request deadline; supplemental work gets only a brief grace window.
+    await raceWithBudget(
+      Promise.allSettled(coreTasks),
+      remainingBudgetMs(),
+      deadlineController.signal
+    );
+    if (supplementalTasks.length > 0 && !deadlineController.signal.aborted) {
+      const graceMs = Math.min(300, remainingBudgetMs());
+      if (graceMs > 0) {
+        await raceWithBudget(
+          Promise.allSettled(supplementalTasks),
+          graceMs,
+          deadlineController.signal
+        );
+      }
+    }
+
+    finalized = true;
+    const finalResponse = buildSnapshot(true);
+    const writeKey = usedKeyedProvenance && keyedCacheKey ? keyedCacheKey : keylessCacheKey;
+    if (!options.signal?.aborted) {
+      setCachedSearchResponse(writeKey, finalResponse);
+    }
+    return finalResponse;
+  } finally {
+    finalized = true;
+    cleanupDeadline();
+  }
 }

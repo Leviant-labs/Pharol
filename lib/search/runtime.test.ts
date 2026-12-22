@@ -13,6 +13,8 @@ import { DEFAULT_SEARCH_PROFILE } from './profile-schema';
 import {
   acquirePacerSlot,
   executeAiPoolSlot,
+  executeWithKeylessFirst,
+  MIN_FAILOVER_REMAINING_MS,
   msUntilNextUtcMidnight,
   resolveSelectionChain,
 } from './runtime';
@@ -163,6 +165,70 @@ test('split cooldown isolation, snapshotKeylessStatus vs snapshotRedactedCooldow
 
   assert.equal(timedOut.providerId, null);
   assert.deepEqual(calls, ['keenable']);
+});
+
+test('executeWithKeylessFirst reserves failover budget so a hanging primary aborts and fails over within slotDeadlineMs', async () => {
+  clearSearchCache();
+  const slotDeadlineMs = 2_500;
+  const startedAt = Date.now();
+  const expectedPrimaryBudgetMs = slotDeadlineMs - MIN_FAILOVER_REMAINING_MS;
+  const invoked: Array<{ id: string; timeoutMs?: number; abortedAtMs?: number }> = [];
+
+  const result = await executeWithKeylessFirst<SearchResult[]>(
+    ['keenable', 'tavily'],
+    [],
+    'keyless-first',
+    { category: 'all', timeRange: 'all', region: 'global', page: 1 },
+    async (providerId, ctx) => {
+      if (providerId === 'keenable') {
+        return await new Promise((resolve) => {
+          const keepAlive = setTimeout(() => {
+            resolve({ status: 'error', data: [], tier: 'keyless', error: 'mock-ceiling' });
+          }, slotDeadlineMs + 2_000);
+          const onAbort = () => {
+            clearTimeout(keepAlive);
+            invoked.push({
+              id: providerId,
+              timeoutMs: ctx.timeoutMs,
+              abortedAtMs: Date.now() - startedAt,
+            });
+            resolve({ status: 'error', data: [], tier: 'keyless', error: 'timeout' });
+          };
+          if (ctx.signal?.aborted) {
+            onAbort();
+            return;
+          }
+          ctx.signal?.addEventListener('abort', onAbort, { once: true });
+        });
+      }
+      invoked.push({ id: providerId, timeoutMs: ctx.timeoutMs });
+      return { status: 'ok' as const, data: [sampleHit(providerId, ctx.tier)], tier: ctx.tier };
+    },
+    { slotDeadlineMs, maxTier1Attempts: 2, maxTier2Attempts: 0 }
+  );
+
+  const elapsed = Date.now() - startedAt;
+  assert.equal(result.outcome?.status, 'ok');
+  assert.equal(result.providerId, 'tavily');
+  assert.equal(result.tier, 'keyless');
+  assert.deepEqual(
+    result.attempts.map((a) => `${a.providerId}:${a.status}`),
+    ['keenable:error', 'tavily:ok']
+  );
+
+  assert.equal(invoked[0]?.id, 'keenable');
+  assert.equal(invoked[0]?.timeoutMs, expectedPrimaryBudgetMs);
+  const abortedAtMs = invoked[0]?.abortedAtMs ?? 0;
+  assert.ok(
+    abortedAtMs >= expectedPrimaryBudgetMs - 50,
+    `primary candidate aborted too early at ${abortedAtMs}ms`
+  );
+  assert.ok(
+    abortedAtMs < slotDeadlineMs,
+    `primary candidate should abort before slotDeadlineMs, got ${abortedAtMs}ms`
+  );
+  assert.equal(invoked[1]?.id, 'tavily');
+  assert.ok(elapsed < slotDeadlineMs, `failover should finish within slotDeadlineMs (${elapsed}ms)`);
 });
 
 test('selection modes (round-robin, weighted-rotation), pacers, and msUntilNextUtcMidnight', async () => {

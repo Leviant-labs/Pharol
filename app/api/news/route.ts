@@ -57,6 +57,7 @@ export async function GET(req: NextRequest) {
       : undefined,
     acceptLanguage: params.get('lang') || req.headers.get('accept-language') || undefined,
     policyOverrides: parsedOverrides.overrides,
+    signal: req.signal,
     ...requestProviderContext(req),
   });
   return NextResponse.json(data, { headers: { 'Cache-Control': 'private, no-store' } });

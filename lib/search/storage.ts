@@ -9,9 +9,16 @@ interface StatCachedJson {
   data: unknown;
 }
 
+interface GNewsMemoizedEntries {
+  mtimeMs: number;
+  size: number;
+  entries: Map<string, GNewsUrlCacheEntry>;
+}
+
 interface GlobalStorageState {
   statCache: Map<string, StatCachedJson>;
   writeQueues: Map<string, Promise<unknown>>;
+  gnewsEntriesCache: Map<string, GNewsMemoizedEntries>;
 }
 
 const STORAGE_GLOBAL_KEY = '__pharolStorageState__';
@@ -22,17 +29,23 @@ function getStorageState(): GlobalStorageState {
     g[STORAGE_GLOBAL_KEY] = {
       statCache: new Map<string, StatCachedJson>(),
       writeQueues: new Map<string, Promise<unknown>>(),
+      gnewsEntriesCache: new Map<string, GNewsMemoizedEntries>(),
     };
+  } else if (!g[STORAGE_GLOBAL_KEY].gnewsEntriesCache) {
+    g[STORAGE_GLOBAL_KEY].gnewsEntriesCache = new Map<string, GNewsMemoizedEntries>();
   }
   return g[STORAGE_GLOBAL_KEY];
 }
 
 export function clearStorageStatCache(filePath?: string): void {
-  const { statCache } = getStorageState();
+  const { statCache, gnewsEntriesCache } = getStorageState();
   if (filePath) {
-    statCache.delete(path.resolve(filePath));
+    const resolved = path.resolve(filePath);
+    statCache.delete(resolved);
+    gnewsEntriesCache.delete(resolved);
   } else {
     statCache.clear();
+    gnewsEntriesCache.clear();
   }
 }
 
@@ -247,11 +260,40 @@ export class GNewsUrlCache {
   async getMany(tokens: readonly string[]): Promise<Map<string, string>> {
     const out = new Map<string, string>();
     if (tokens.length === 0) return out;
-    const loaded = await readJsonWithMtime<PersistedGNewsCacheFile>(this.getFilePath());
-    if (!loaded) return out;
-    const entries = sanitizeGNewsEntries(loaded.data);
+
+    const resolved = path.resolve(this.getFilePath());
+    const { statCache, gnewsEntriesCache } = getStorageState();
+
+    let stats: fs.Stats;
+    try {
+      stats = await fs.promises.stat(resolved);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'ENOENT') {
+        statCache.delete(resolved);
+        gnewsEntriesCache.delete(resolved);
+      }
+      return out;
+    }
+
+    let memo = gnewsEntriesCache.get(resolved);
+    if (!memo || memo.mtimeMs !== stats.mtimeMs || memo.size !== stats.size) {
+      const loaded = await readJsonWithMtime<PersistedGNewsCacheFile>(resolved);
+      if (!loaded) {
+        gnewsEntriesCache.delete(resolved);
+        return out;
+      }
+      const freshStats = statCache.get(resolved);
+      memo = {
+        mtimeMs: freshStats?.mtimeMs ?? stats.mtimeMs,
+        size: freshStats?.size ?? stats.size,
+        entries: sanitizeGNewsEntries(loaded.data),
+      };
+      gnewsEntriesCache.set(resolved, memo);
+    }
+
     for (const token of tokens) {
-      const hit = entries.get(token);
+      const hit = memo.entries.get(token);
       if (hit) out.set(token, hit.url);
     }
     return out;
@@ -271,7 +313,8 @@ export class GNewsUrlCache {
     );
     if (validPairs.length === 0) return;
 
-    const targetPath = this.getFilePath();
+    const targetPath = path.resolve(this.getFilePath());
+    const { statCache, gnewsEntriesCache } = getStorageState();
     clearStorageStatCache(targetPath);
     const loaded = await readJsonWithMtime<PersistedGNewsCacheFile>(targetPath);
     const merged = sanitizeGNewsEntries(loaded?.data);
@@ -287,5 +330,16 @@ export class GNewsUrlCache {
       entries: Object.fromEntries(merged.entries()),
     };
     await writeJsonAtomic(targetPath, serialized);
+
+    const freshStats = statCache.get(targetPath);
+    if (freshStats) {
+      gnewsEntriesCache.set(targetPath, {
+        mtimeMs: freshStats.mtimeMs,
+        size: freshStats.size,
+        entries: merged,
+      });
+    } else {
+      gnewsEntriesCache.delete(targetPath);
+    }
   }
 }

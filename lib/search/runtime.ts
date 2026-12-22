@@ -18,6 +18,9 @@ export const GNEWS_CONSENT_MS = 15 * 60_000;
 export const AI_PAGE1_FETCH_COUNT = 12;
 export const MAX_PACER_WAIT_MS = 1_500;
 export const MIN_FAILOVER_REMAINING_MS = 1_200;
+// Absorbs timer/abort-dispatch jitter after a budget-capped attempt so the reserved
+// MIN_FAILOVER_REMAINING_MS fallback window still gets its chance to run.
+const FAILOVER_ABORT_SLACK_MS = 100;
 
 export function msUntilNextUtcMidnight(nowMs: number = Date.now()): number {
   const d = new Date(nowMs);
@@ -243,6 +246,19 @@ export async function executeWithKeylessFirst<T>(
 
   const attempts: ExecutionAttemptTrace[] = [];
 
+  const isEligibleCandidate = (
+    providerId: string,
+    tier: 'keyless' | 'keyed',
+    nowMs: number
+  ): boolean => {
+    const spec = getProviderSpec(providerId);
+    if (tier === 'keyless' && spec && !spec.supportsKeyless) return false;
+    const apiKey = tier === 'keyed' ? getProviderApiKey(providerId, options.providerConfig) : undefined;
+    if (tier === 'keyed' && !apiKey) return false;
+    if (isCooldownActive(providerId, tier, apiKey, nowMs)) return false;
+    return true;
+  };
+
   const runTier = async (
     candidates: readonly string[],
     tier: 'keyless' | 'keyed',
@@ -251,11 +267,12 @@ export async function executeWithKeylessFirst<T>(
     if (maxAttempts <= 0 || candidates.length === 0) return null;
     let tried = 0;
 
-    for (const providerId of candidates) {
+    for (let candidateIdx = 0; candidateIdx < candidates.length; candidateIdx++) {
+      const providerId = candidates[candidateIdx];
       if (tried >= maxAttempts) break;
       const now = clock();
       const remaining = deadlineAt - now;
-      if (tried > 0 && remaining < MIN_FAILOVER_REMAINING_MS) break;
+      if (tried > 0 && remaining < MIN_FAILOVER_REMAINING_MS - FAILOVER_ABORT_SLACK_MS) break;
       if (remaining <= 0 || ctxBase.signal?.aborted) break;
 
       const spec = getProviderSpec(providerId);
@@ -268,9 +285,33 @@ export async function executeWithKeylessFirst<T>(
         continue;
       }
 
+      // Reserve enough budget for a slow/hanging primary candidate to leave room for failover
+      // (either a later candidate in this tier or an eligible cross-tier fallback).
+      const hasLaterCandidate =
+        tried + 1 < maxAttempts &&
+        candidates
+          .slice(candidateIdx + 1)
+          .some((nextId) => isEligibleCandidate(nextId, tier, now));
+
+      const hasCrossTierFallback =
+        (strategy === 'keyless-first' &&
+          tier === 'keyless' &&
+          maxTier2Attempts > 0 &&
+          orderedTier2.some((id) => isEligibleCandidate(id, 'keyed', now))) ||
+        (strategy === 'keyed-first' &&
+          tier === 'keyed' &&
+          maxTier1Attempts > 0 &&
+          orderedTier1.some((id) => isEligibleCandidate(id, 'keyless', now)));
+
+      const hasEligibleFallback = hasLaterCandidate || hasCrossTierFallback;
+      const attemptBudgetMs =
+        hasEligibleFallback && remaining > 2 * MIN_FAILOVER_REMAINING_MS
+          ? remaining - MIN_FAILOVER_REMAINING_MS
+          : remaining;
+
       tried++;
       const attemptStart = clock();
-      const timeoutSignal = AbortSignal.timeout(Math.max(100, remaining));
+      const timeoutSignal = AbortSignal.timeout(Math.max(100, attemptBudgetMs));
       const signal = ctxBase.signal
         ? AbortSignal.any([ctxBase.signal, timeoutSignal])
         : timeoutSignal;
@@ -279,7 +320,7 @@ export async function executeWithKeylessFirst<T>(
         ...ctxBase,
         tier,
         ...(apiKey ? { apiKey } : {}),
-        timeoutMs: Math.min(ctxBase.timeoutMs ?? slotDeadlineMs, remaining),
+        timeoutMs: Math.min(ctxBase.timeoutMs ?? slotDeadlineMs, attemptBudgetMs),
         signal,
       };
 
