@@ -14,9 +14,12 @@ curl -fsSL https://raw.githubusercontent.com/Leviant-labs/Pharol/main/install.sh
 # Windows PowerShell (adds %LOCALAPPDATA%\Pharol\bin to User PATH)
 # irm https://raw.githubusercontent.com/Leviant-labs/Pharol/main/install.ps1 | iex
 
-# npm (GitHub Release tarball, or registry once published)
-npm install -g https://github.com/Leviant-labs/Pharol/releases/download/v0.2.1/leviant-labs-pharol-cli-0.2.1.tgz
-# npm install -g @leviant-labs/pharol-cli
+# npm (published registry package)
+npm install -g @leviant-labs/pharol-cli
+# Or run the MCP server directly:
+# npx -y @leviant-labs/pharol-cli mcp
+# Or install from the GitHub Release tarball:
+# npm install -g https://github.com/Leviant-labs/Pharol/releases/download/v0.2.1/leviant-labs-pharol-cli-0.2.1.tgz
 
 pharol --version
 pharol search --json --engines duckduckgo,marginalia "public transport in Lisbon"
