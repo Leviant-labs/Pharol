@@ -6,7 +6,10 @@ const headers = { 'Cache-Control': 'private, no-store' };
 
 export async function GET(req: NextRequest) {
   try {
-    const content = await readWebpage(req.nextUrl.searchParams.get('url') ?? '', requestProviderContext(req));
+    const content = await readWebpage(req.nextUrl.searchParams.get('url') ?? '', {
+      ...requestProviderContext(req),
+      signal: req.signal,
+    });
     return NextResponse.json(content, { headers });
   } catch (error) {
     if (error instanceof ReaderError && (error.code === 'missing_url' || error.code === 'invalid_url')) {

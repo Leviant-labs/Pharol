@@ -11,13 +11,22 @@ import {
   extractGoogleNewsToken,
 } from './providers/news/gnews-decoder';
 import type { AdapterExecutionContext, ProviderOutcome, ReaderAdapter } from './providers/types';
-import type { ReaderBlock, ReaderContent } from './search-types';
+import type { ReaderBlock, ReaderContent, UserProviderConfig } from './search-types';
 import { resolveProviderConfig, type ProviderContext } from './provider-config';
 import { loadSearchProfile } from './search/profile';
 import { ARXIV_403_MS, executeWithKeylessFirst } from './search/runtime';
 import { GNewsUrlCache } from './search/storage';
 import { validateFeedUrl } from './search/url-utils';
-import { isCooldownActive, recordCooldown, recordSuccess } from './server-cache';
+import {
+  getCachedTtlValue,
+  getRuntimeStores,
+  isCooldownActive,
+  recordCooldown,
+  recordSuccess,
+  runSingleFlight,
+  setCachedTtlValue,
+  sha256Prefix12,
+} from './server-cache';
 import {
   classifySourceAccess,
   decodeHtmlEntities,
@@ -42,22 +51,45 @@ const READER_ADAPTERS = new Map<string, ReaderAdapter>([
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
-async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = 6000) {
-  const controller = new AbortController();
-  const id = setTimeout(() => controller.abort(), timeoutMs);
+async function fetchWithTimeout(
+  url: string,
+  options: RequestInit = {},
+  timeoutMs = 6000,
+  signal?: AbortSignal
+): Promise<Response> {
+  const effectiveTimeoutMs = Math.max(1, Math.floor(timeoutMs));
+  const timeoutSignal = AbortSignal.timeout(effectiveTimeoutMs);
+  const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+
+  const fetchPromise = fetch(url, { ...options, signal: combinedSignal });
+  let onAbort: (() => void) | undefined;
+  const abortPromise = new Promise<never>((_, reject) => {
+    if (combinedSignal.aborted) {
+      reject(combinedSignal.reason ?? new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    onAbort = () => reject(combinedSignal.reason ?? new DOMException('Aborted', 'AbortError'));
+    combinedSignal.addEventListener('abort', onAbort, { once: true });
+  });
+  // Avoid unhandled rejections if the fetch settles first and the deadline later fires.
+  abortPromise.catch(() => {});
+
   try {
-    return await fetch(url, { ...options, signal: controller.signal });
+    return await Promise.race([fetchPromise, abortPromise]);
   } finally {
-    clearTimeout(id);
+    if (onAbort) combinedSignal.removeEventListener('abort', onAbort);
+    fetchPromise.catch(() => {});
   }
 }
 
 async function fetchPublicWithRedirects(
   initialUrl: string,
   options: RequestInit = {},
-  timeoutMs = 5000,
-  maxRedirects = 5
+  totalRedirectBudgetMs = 5000,
+  maxRedirects = 5,
+  signal?: AbortSignal
 ): Promise<{ res: Response; finalUrl: string }> {
+  const hopDeadline = Date.now() + Math.max(1, Math.floor(totalRedirectBudgetMs));
   let currentUrl = initialUrl;
   for (let hop = 0; hop <= maxRedirects; hop++) {
     if (!validateFeedUrl(currentUrl)) {
@@ -66,10 +98,18 @@ async function fetchPublicWithRedirects(
         'Reader requires a public HTTP(S) URL without embedded credentials'
       );
     }
+    if (signal?.aborted) {
+      throw new ReaderError('unavailable', 'Reader deadline exceeded');
+    }
+    const hopRemaining = hopDeadline - Date.now();
+    if (hopRemaining <= 0) {
+      throw new ReaderError('unavailable', 'Reader deadline exceeded');
+    }
     const res = await fetchWithTimeout(
       currentUrl,
       { ...options, redirect: 'manual' },
-      timeoutMs
+      hopRemaining,
+      signal
     );
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get('location');
@@ -94,7 +134,11 @@ async function fetchPublicWithRedirects(
 /**
  * Unwrap Bing or Google News redirect wrappers (`GNewsUrlCache` + `Fbv4je` RPC + HTML fallback)
  */
-async function resolveTargetUrl(rawUrl: string): Promise<string> {
+async function resolveTargetUrl(
+  rawUrl: string,
+  remainingMs: () => number,
+  signal: AbortSignal
+): Promise<string> {
   const unwrapped = extractBingTargetUrl(rawUrl);
   if (unwrapped !== rawUrl) return unwrapped;
 
@@ -106,35 +150,45 @@ async function resolveTargetUrl(rawUrl: string): Promise<string> {
   }
 
   if (isGoogleNewsHost) {
+    if (signal.aborted || remainingMs() <= 0) return rawUrl;
     const token = extractGoogleNewsToken(rawUrl);
     const cache = new GNewsUrlCache();
     if (token) {
       const cached = await cache.get(token);
       if (cached) return cached;
-      const decoded = await decodeGoogleNewsUrl(rawUrl);
+      const decodeTimeoutMs = Math.max(1, Math.min(2_000, Math.floor(remainingMs())));
+      const decoded = await decodeGoogleNewsUrl(rawUrl, {
+        timeoutMs: decodeTimeoutMs,
+        signal,
+      });
       if (decoded) {
         await cache.setMany({ [token]: decoded });
         return decoded;
       }
     }
 
-    try {
-      const { res, finalUrl } = await fetchPublicWithRedirects(
-        rawUrl,
-        { headers: { 'User-Agent': BROWSER_UA } },
-        4000
-      );
-      if (finalUrl && !finalUrl.includes('news.google.com/')) {
-        return finalUrl;
+    const fallbackBudgetMs = Math.min(3_000, remainingMs());
+    if (fallbackBudgetMs > 0 && !signal.aborted) {
+      try {
+        const { res, finalUrl } = await fetchPublicWithRedirects(
+          rawUrl,
+          { headers: { 'User-Agent': BROWSER_UA } },
+          fallbackBudgetMs,
+          5,
+          signal
+        );
+        if (finalUrl && !finalUrl.includes('news.google.com/')) {
+          return finalUrl;
+        }
+        const html = await res.text();
+        const canonical = html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i)?.[1];
+        if (canonical && !canonical.includes('news.google.com/') && validateFeedUrl(canonical)) return canonical;
+        const dataUrl = html.match(/data-n-au=["']([^"']+)["']/i)?.[1];
+        if (dataUrl && dataUrl.startsWith('http') && validateFeedUrl(dataUrl)) return dataUrl;
+      } catch (err) {
+        if (err instanceof ReaderError && err.code === 'invalid_url') throw err;
+        // continue with original
       }
-      const html = await res.text();
-      const canonical = html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i)?.[1];
-      if (canonical && !canonical.includes('news.google.com/') && validateFeedUrl(canonical)) return canonical;
-      const dataUrl = html.match(/data-n-au=["']([^"']+)["']/i)?.[1];
-      if (dataUrl && dataUrl.startsWith('http') && validateFeedUrl(dataUrl)) return dataUrl;
-    } catch (err) {
-      if (err instanceof ReaderError && err.code === 'invalid_url') throw err;
-      // continue with original
     }
   }
   return rawUrl;
@@ -143,18 +197,25 @@ async function resolveTargetUrl(rawUrl: string): Promise<string> {
 /**
  * Wikipedia specialized full-article extractor (MediaWiki Extracts API)
  */
-async function tryWikipediaReader(targetUrl: string): Promise<ReaderContent | null> {
+async function tryWikipediaReader(
+  targetUrl: string,
+  remainingMs: () => number,
+  signal?: AbortSignal
+): Promise<ReaderContent | null> {
   const match = targetUrl.match(/^https?:\/\/([a-z]{2,3})\.wikipedia\.org\/wiki\/([^#?]+)/i);
   if (!match) return null;
 
   const lang = match[1];
   const slug = decodeURIComponent(match[2]);
+  const budgetMs = Math.min(4_000, remainingMs());
+  if (budgetMs <= 0 || signal?.aborted) return null;
   try {
     const apiUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&prop=extracts|pageimages|info&inprop=url&pithumbsize=1000&explaintext=1&titles=${encodeURIComponent(slug)}&format=json&redirects=1`;
     const res = await fetchWithTimeout(
       apiUrl,
       { headers: { 'User-Agent': 'SearXMinimal/1.0 (reader)' } },
-      4500
+      budgetMs,
+      signal
     );
     if (!res.ok) return null;
     const data = await res.json();
@@ -210,13 +271,24 @@ async function tryWikipediaReader(targetUrl: string): Promise<ReaderContent | nu
 /**
  * arXiv specialized full abstract & metadata extractor
  */
-async function tryArxivReader(targetUrl: string): Promise<ReaderContent | null> {
+async function tryArxivReader(
+  targetUrl: string,
+  remainingMs: () => number,
+  signal?: AbortSignal
+): Promise<ReaderContent | null> {
   const match = targetUrl.match(/arxiv\.org\/(?:abs|pdf)\/([0-9.]+(?:v\d+)?)/i);
   if (!match) return null;
   if (isCooldownActive('arxiv', 'keyless')) return null;
+  const budgetMs = Math.min(4_500, remainingMs());
+  if (budgetMs <= 0 || signal?.aborted) return null;
   const arxivId = match[1];
   try {
-    const res = await fetchWithTimeout(`https://export.arxiv.org/api/query?id_list=${encodeURIComponent(arxivId)}`, {}, 4500);
+    const res = await fetchWithTimeout(
+      `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(arxivId)}`,
+      {},
+      budgetMs,
+      signal
+    );
     if (res.status === 403 || res.status === 429) {
       recordCooldown('arxiv', 'keyless', ARXIV_403_MS, { reason: `HTTP ${res.status}` });
       return null;
@@ -275,15 +347,22 @@ async function tryArxivReader(targetUrl: string): Promise<ReaderContent | null> 
 /**
  * GitHub README extractor for repository URLs
  */
-async function tryGitHubReader(targetUrl: string): Promise<ReaderContent | null> {
+async function tryGitHubReader(
+  targetUrl: string,
+  remainingMs: () => number,
+  signal?: AbortSignal
+): Promise<ReaderContent | null> {
   const match = targetUrl.match(/^https?:\/\/github\.com\/([^/]+)\/([^/?#]+)\/?$/i);
   if (!match) return null;
+  const budgetMs = Math.min(4_000, remainingMs());
+  if (budgetMs <= 0 || signal?.aborted) return null;
   const [, owner, repo] = match;
   try {
     const res = await fetchWithTimeout(
       `https://api.github.com/repos/${owner}/${repo}/readme`,
       { headers: { 'User-Agent': 'SearXMinimal-Reader', Accept: 'application/vnd.github.raw+json' } },
-      4000
+      budgetMs,
+      signal
     );
     if (!res.ok) return null;
     const md = await res.text();
@@ -309,15 +388,22 @@ async function tryGitHubReader(targetUrl: string): Promise<ReaderContent | null>
  * DeepWiki MCP wiki contents extractor for deepwiki.com/{owner}/{repo} URLs
  * Falls back cleanly to live GitHub README if DeepWiki has not indexed the repo yet.
  */
-async function tryDeepWikiReader(targetUrl: string): Promise<ReaderContent | null> {
+async function tryDeepWikiReader(
+  targetUrl: string,
+  remainingMs: () => number,
+  signal?: AbortSignal
+): Promise<ReaderContent | null> {
   const match = targetUrl.match(/^https?:\/\/deepwiki\.com\/([^/?#]+)\/([^/?#]+)/i);
   if (!match) return null;
   const [, owner, repo] = match;
   const repoSlug = `${owner}/${repo}`;
+  const phaseBudgetMs = Math.min(4_500, remainingMs());
+  const phaseDeadlineAt = Date.now() + phaseBudgetMs;
+  const phaseRemainingMs = () => Math.max(0, Math.min(remainingMs(), phaseDeadlineAt - Date.now()));
 
   const fallbackToGitHub = async (): Promise<ReaderContent> => {
     const notice = `DeepWiki has not indexed ${repoSlug} yet. Showing the live GitHub repository README instead — click Original to trigger indexing on DeepWiki or connect via GitMCP (gitmcp.io/${repoSlug}).`;
-    const ghFallback = await tryGitHubReader(`https://github.com/${repoSlug}`);
+    const ghFallback = await tryGitHubReader(`https://github.com/${repoSlug}`, phaseRemainingMs, signal);
     if (ghFallback && ghFallback.paragraphs.length > 0) {
       return {
         ...ghFallback,
@@ -347,6 +433,10 @@ async function tryDeepWikiReader(targetUrl: string): Promise<ReaderContent | nul
     };
   };
 
+  if (phaseBudgetMs <= 0 || signal?.aborted) {
+    return await fallbackToGitHub();
+  }
+
   try {
     const res = await fetchWithTimeout(
       'https://mcp.deepwiki.com/mcp',
@@ -366,7 +456,8 @@ async function tryDeepWikiReader(targetUrl: string): Promise<ReaderContent | nul
           },
         }),
       },
-      7500
+      phaseBudgetMs,
+      signal
     );
     if (!res.ok) return await fallbackToGitHub();
     const raw = await res.text();
@@ -448,35 +539,105 @@ function extractFromHtml(html: string, resolvedUrl: string): ReaderContent {
     'script, style, noscript, nav, header, footer, aside, form, iframe, svg, button, [role="navigation"], [role="banner"], [role="contentinfo"], [class*="cookie"], [class*="popup"], [class*="modal"], [class*="newsletter"], [class*="subscribe"], [class*="comment"], [class*="related"], [class*="sidebar"], [class*="share"]'
   ).remove();
 
-  // Score semantic containers first so high bestScore prunes link traversal on generic wrapper divs
+  // Score semantic containers first so high bestScore prunes link traversal on generic wrapper divs.
+  // Descendant paragraph/link text lengths are aggregated once bottom-up (O(n)) so scoring any
+  // candidate container is O(1) and pathological nested-div pages cannot trigger quadratic scans.
+  type NodeTextStats = { pTextLen: number; linkTextLen: number; rawTextLen: number };
+  const textStats = new WeakMap<object, NodeTextStats>();
+  const computeTextStats = (node: any): NodeTextStats => {
+    if (!node || typeof node !== 'object') {
+      return { pTextLen: 0, linkTextLen: 0, rawTextLen: 0 };
+    }
+    if (node.type === 'text') {
+      const stats: NodeTextStats = {
+        pTextLen: 0,
+        linkTextLen: 0,
+        rawTextLen: typeof node.data === 'string' ? node.data.length : 0,
+      };
+      textStats.set(node, stats);
+      return stats;
+    }
+    if (node.type !== 'tag' && node.type !== 'root') {
+      return { pTextLen: 0, linkTextLen: 0, rawTextLen: 0 };
+    }
+    let pTextLen = 0;
+    let linkTextLen = 0;
+    let rawTextLen = 0;
+    for (const child of (node.children ?? []) as any[]) {
+      const childStats = computeTextStats(child);
+      pTextLen += childStats.pTextLen;
+      linkTextLen += childStats.linkTextLen;
+      rawTextLen += childStats.rawTextLen;
+    }
+    const name = typeof node.name === 'string' ? node.name.toLowerCase() : '';
+    if (name === 'p' && rawTextLen > 40) {
+      pTextLen += rawTextLen;
+    } else if (name === 'a') {
+      linkTextLen += rawTextLen;
+    }
+    const stats: NodeTextStats = { pTextLen, linkTextLen, rawTextLen };
+    textStats.set(node, stats);
+    return stats;
+  };
+  computeTextStats($.root()[0]);
+
   const semanticCandidates = $(
     'article, main, [role="main"], .article-body, .story-body, .entry-content, .post-content, #article-body'
   );
   let bestContainer = $('article').first();
   let bestScore = 0;
 
-  const scoreCandidates = (nodes: cheerio.Cheerio<any>) => {
-    nodes.each((_, el) => {
-      const node = $(el);
-      let pTextLen = 0;
-      node.find('p').each((__, p) => {
-        const t = $(p).text().trim();
-        if (t.length > 40) pTextLen += t.length;
-      });
-      // Since linkTextLen >= 0, pTextLen - linkTextLen * 0.4 can never exceed pTextLen
-      if (pTextLen <= bestScore) return;
-      const linkTextLen = node.find('a').text().trim().length;
-      const score = pTextLen - linkTextLen * 0.4;
-      if (score > bestScore) {
-        bestScore = score;
-        bestContainer = node;
-      }
-    });
+  const scoreElement = (el: any) => {
+    const stats = textStats.get(el);
+    if (!stats) return;
+    if (stats.pTextLen <= bestScore) return;
+    // Since linkTextLen >= 0, pTextLen - linkTextLen * 0.4 can never exceed pTextLen
+    const score = stats.pTextLen - stats.linkTextLen * 0.4;
+    if (score > bestScore) {
+      bestScore = score;
+      bestContainer = $(el);
+    }
   };
 
-  scoreCandidates(semanticCandidates);
+  semanticCandidates.each((_, el) => {
+    scoreElement(el);
+  });
+
   if (bestScore < 600) {
-    scoreCandidates($('section, div'));
+    // Bound generic `section, div` inspection: skip element-heavy layout shells, tiny text
+    // nodes, and single-child wrapper chains, and evaluate at most 120 plausible containers.
+    const MAX_GENERIC_CANDIDATES = 120;
+    const MIN_GENERIC_TEXT_CHARS = 140;
+    const MAX_DIRECT_CHILD_DIVS = 40;
+    let evaluated = 0;
+
+    $('section, div').each((_, el) => {
+      if (evaluated >= MAX_GENERIC_CANDIDATES) return false;
+      const children = ((el as any).children ?? []) as any[];
+      let directDivChildren = 0;
+      let elementChildren = 0;
+      let singleChildIsWrapper = false;
+
+      for (const child of children) {
+        if (child?.type !== 'tag') continue;
+        elementChildren++;
+        if (child.name === 'div') {
+          directDivChildren++;
+          if (directDivChildren > MAX_DIRECT_CHILD_DIVS) break;
+        }
+        singleChildIsWrapper =
+          elementChildren === 1 && (child.name === 'div' || child.name === 'section');
+      }
+
+      if (directDivChildren > MAX_DIRECT_CHILD_DIVS) return;
+      if (elementChildren === 1 && singleChildIsWrapper) return;
+
+      const stats = textStats.get(el);
+      if (!stats || stats.rawTextLen < MIN_GENERIC_TEXT_CHARS) return;
+
+      evaluated++;
+      scoreElement(el);
+    });
   }
 
   if (bestContainer.length === 0 || bestScore < 120) {
@@ -571,6 +732,67 @@ export class ReaderError extends Error {
     super(message);
     this.name = 'ReaderError';
   }
+}
+
+export interface ReadWebpageOptions extends ProviderContext {
+  /** End-to-end timeout budget for the entire extraction pipeline (default 15s). */
+  timeoutMs?: number;
+  /** Optional caller abort signal; cancels the caller wait without aborting shared single-flight work. */
+  signal?: AbortSignal;
+}
+
+const READER_DEFAULT_TOTAL_TIMEOUT_MS = 15_000;
+const READER_CACHE_TTL_MS = 300_000;
+const READER_CACHE_MAX_ENTRIES = 60;
+const READER_CREDENTIAL_FIELDS = [
+  'jinaApiKey',
+  'keenableApiKey',
+  'firecrawlApiKey',
+  'tavilyApiKey',
+  'parallelApiKey',
+  'exaApiKey',
+  'youApiKey',
+  'openDeepWikiUrl',
+  'githubToken',
+] as const;
+
+function computeReaderCredentialHash(providers: UserProviderConfig): string {
+  const parts: string[] = [];
+  for (const field of READER_CREDENTIAL_FIELDS) {
+    const value = providers[field];
+    if (typeof value === 'string' && value.trim()) {
+      parts.push(`${field}=${sha256Prefix12(value.trim())}`);
+    }
+  }
+  if (parts.length === 0) return 'nokey';
+  return sha256Prefix12(parts.join('&'));
+}
+
+function buildReaderCacheKey(normalizedUrl: string, providers: UserProviderConfig): string {
+  return `reader:${sha256Prefix12(normalizedUrl)}:${computeReaderCredentialHash(providers)}`;
+}
+
+function awaitCallerSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(new ReaderError('unavailable', 'Unable to render readable content'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(new ReaderError('unavailable', 'Unable to render readable content'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
 }
 
 /**
@@ -712,7 +934,10 @@ function classifyCloudflareOrChallenge(status: number, headers: Headers, rawHtml
   return false;
 }
 
-export async function readWebpage(url: string, context: ProviderContext = {}): Promise<ReaderContent> {
+export async function readWebpage(
+  url: string,
+  options: ReadWebpageOptions = {}
+): Promise<ReaderContent> {
   const rawUrl = url.trim();
   if (!rawUrl) throw new ReaderError('missing_url', 'Missing target URL');
   const safeInitialUrl = validateFeedUrl(rawUrl);
@@ -722,11 +947,69 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
       'Reader requires a public HTTP(S) URL without embedded credentials'
     );
   }
-  const providers = resolveProviderConfig(context);
-  const profile = await loadSearchProfile();
+  if (options.signal?.aborted) {
+    throw new ReaderError('unavailable', 'Unable to render readable content');
+  }
 
+  const requestedTimeoutMs = options.timeoutMs;
+  const totalTimeoutMs = Math.max(
+    1,
+    Math.floor(
+      typeof requestedTimeoutMs === 'number' && Number.isFinite(requestedTimeoutMs)
+        ? requestedTimeoutMs
+        : READER_DEFAULT_TOTAL_TIMEOUT_MS
+    )
+  );
+  const providers = resolveProviderConfig({
+    ...(options.userConfig ? { userConfig: options.userConfig } : {}),
+    ...(options.providerDefaults ? { providerDefaults: options.providerDefaults } : {}),
+  });
+
+  const cacheKey = buildReaderCacheKey(safeInitialUrl, providers);
+  const readerCache = getRuntimeStores().readerCache;
+  const cached = getCachedTtlValue<ReaderContent>(readerCache, cacheKey);
+  if (cached) {
+    return { ...cached };
+  }
+
+  // Shared single-flight extraction runs under its own deadline signal only — never a
+  // single caller's AbortSignal — so one caller aborting cannot cancel other waiters.
+  const sharedPromise = runSingleFlight(cacheKey, async () => {
+    const deadlineAt = Date.now() + totalTimeoutMs;
+    const remainingMs = () => Math.max(0, deadlineAt - Date.now());
+    const signal = AbortSignal.timeout(totalTimeoutMs);
+    const result = await extractReadableContent(
+      rawUrl,
+      safeInitialUrl,
+      providers,
+      remainingMs,
+      signal
+    );
+    if (!result.isFallback && !result.accessBlocked && !signal.aborted) {
+      setCachedTtlValue(
+        readerCache,
+        cacheKey,
+        result,
+        READER_CACHE_TTL_MS,
+        READER_CACHE_MAX_ENTRIES
+      );
+    }
+    return result;
+  });
+
+  return awaitCallerSignal(sharedPromise, options.signal);
+}
+
+async function extractReadableContent(
+  rawUrl: string,
+  initialUrl: string,
+  providers: UserProviderConfig,
+  remainingMs: () => number,
+  signal: AbortSignal
+): Promise<ReaderContent> {
   try {
-    const targetUrl = await resolveTargetUrl(safeInitialUrl);
+    const profile = await loadSearchProfile();
+    const targetUrl = await resolveTargetUrl(initialUrl, remainingMs, signal);
     if (!validateFeedUrl(targetUrl)) {
       throw new ReaderError(
         'invalid_url',
@@ -784,7 +1067,7 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
 
     if (/\.pdf(\?.*)?$/i.test(targetUrl) || targetUrl.includes('arxiv.org/pdf/')) {
       if (targetUrl.includes('arxiv.org/pdf/')) {
-        const arxivRes = await tryArxivReader(targetUrl);
+        const arxivRes = await tryArxivReader(targetUrl, remainingMs, signal);
         if (arxivRes) return arxivRes;
       }
       return {
@@ -800,16 +1083,16 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
     }
 
     // 2. Specialized Open APIs (Wikipedia, arXiv, GitHub, DeepWiki)
-    const wikiRes = await tryWikipediaReader(targetUrl);
+    const wikiRes = await tryWikipediaReader(targetUrl, remainingMs, signal);
     if (wikiRes) return wikiRes;
 
-    const arxivRes = await tryArxivReader(targetUrl);
+    const arxivRes = await tryArxivReader(targetUrl, remainingMs, signal);
     if (arxivRes) return arxivRes;
 
-    const deepwikiRes = await tryDeepWikiReader(targetUrl);
+    const deepwikiRes = await tryDeepWikiReader(targetUrl, remainingMs, signal);
     if (deepwikiRes) return deepwikiRes;
 
-    const ghRes = await tryGitHubReader(targetUrl);
+    const ghRes = await tryGitHubReader(targetUrl, remainingMs, signal);
     if (ghRes) return ghRes;
 
     // 3. Direct HTML Fetch + Raw Cloudflare / SPA Classification BEFORE extractFromHtml strips <noscript>
@@ -820,54 +1103,59 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
     let hasCloudflareChallenge = false;
     let hasNoscriptOrSpaShell = false;
 
-    try {
-      const { res, finalUrl } = await fetchPublicWithRedirects(
-        targetUrl,
-        {
-          headers: {
-            'User-Agent': BROWSER_UA,
-            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-            'Accept-Language': 'en-US,en;q=0.9',
+    const directFetchBudgetMs = Math.min(4_500, remainingMs());
+    if (directFetchBudgetMs > 0 && !signal.aborted) {
+      try {
+        const { res, finalUrl } = await fetchPublicWithRedirects(
+          targetUrl,
+          {
+            headers: {
+              'User-Agent': BROWSER_UA,
+              Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+              'Accept-Language': 'en-US,en;q=0.9',
+            },
           },
-        },
-        5000
-      );
-      httpStatus = res.status;
-
-      if (res.ok) {
-        const contentType = res.headers.get('content-type') || '';
-        if (contentType.includes('application/pdf')) {
-          return {
-            url: rawUrl,
-            resolvedUrl: finalUrl,
-            title: 'Document PDF',
-            siteName: domain,
-            type: 'pdf',
-            pdfUrl: finalUrl,
-            paragraphs: ['PDF stream ready for download or viewing.'],
-            readingTimeMinutes: 5,
-            accessType: initialAccess,
-          };
-        }
-
-        const rawHtml = (await res.text()).slice(0, 512 * 1024);
-        hasNoscriptOrSpaShell =
-          /<noscript\b/i.test(rawHtml) ||
-          /id=["'](?:root|app|__next)["']/i.test(rawHtml);
-        isSchemaSubscription = hasSubscriptionJsonLd(rawHtml);
-        hasCloudflareChallenge = classifyCloudflareOrChallenge(res.status, res.headers, rawHtml);
-        directResult = extractFromHtml(rawHtml, finalUrl);
-      } else if (res.status === 403 || res.status === 503) {
-        const rawErrorHtml = (await res.text()).slice(0, 128 * 1024);
-        hasCloudflareChallenge = classifyCloudflareOrChallenge(
-          res.status,
-          res.headers,
-          rawErrorHtml
+          directFetchBudgetMs,
+          5,
+          signal
         );
+        httpStatus = res.status;
+
+        if (res.ok) {
+          const contentType = res.headers.get('content-type') || '';
+          if (contentType.includes('application/pdf')) {
+            return {
+              url: rawUrl,
+              resolvedUrl: finalUrl,
+              title: 'Document PDF',
+              siteName: domain,
+              type: 'pdf',
+              pdfUrl: finalUrl,
+              paragraphs: ['PDF stream ready for download or viewing.'],
+              readingTimeMinutes: 5,
+              accessType: initialAccess,
+            };
+          }
+
+          const rawHtml = (await res.text()).slice(0, 512 * 1024);
+          hasNoscriptOrSpaShell =
+            /<noscript\b/i.test(rawHtml) ||
+            /id=["'](?:root|app|__next)["']/i.test(rawHtml);
+          isSchemaSubscription = hasSubscriptionJsonLd(rawHtml);
+          hasCloudflareChallenge = classifyCloudflareOrChallenge(res.status, res.headers, rawHtml);
+          directResult = extractFromHtml(rawHtml, finalUrl);
+        } else if (res.status === 403 || res.status === 503) {
+          const rawErrorHtml = (await res.text()).slice(0, 128 * 1024);
+          hasCloudflareChallenge = classifyCloudflareOrChallenge(
+            res.status,
+            res.headers,
+            rawErrorHtml
+          );
+        }
+      } catch (err) {
+        if (err instanceof ReaderError && err.code === 'invalid_url') throw err;
+        // Fall through cleanly to failure-aware external extractors
       }
-    } catch (err) {
-      if (err instanceof ReaderError && err.code === 'invalid_url') throw err;
-      // Fall through cleanly to failure-aware external extractors
     }
 
     const detectedAccess =
@@ -909,6 +1197,39 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
       };
     }
 
+    const buildFallbackNotice = (): ReaderContent => ({
+      url: rawUrl,
+      resolvedUrl: targetUrl,
+      title: directResult?.title || `Article on ${domain}`,
+      siteName: domain,
+      heroImage: directResult?.heroImage,
+      excerpt: directResult?.excerpt,
+      type: 'article',
+      paragraphs: [
+        directResult?.excerpt ||
+          'This publisher restricts automated server-side extraction or requires interactive browser authentication.',
+        'Open the direct publisher link below to read the complete article.',
+      ],
+      readingTimeMinutes: 1,
+      extractor: 'fallback',
+      accessType: detectedAccess,
+      accessBlocked: true,
+      isFallback: true,
+    });
+
+    const remainingForExternal = remainingMs();
+    if (remainingForExternal < 1_200 || signal.aborted) {
+      if (directResult && directResult.paragraphs.length > 0) {
+        return {
+          ...directResult,
+          url: rawUrl,
+          resolvedUrl: targetUrl,
+          accessType: detectedAccess,
+        };
+      }
+      return buildFallbackNotice();
+    }
+
     // 4. Failure-aware external extraction via shared CooldownLedger & keyless-first scheduler
     const isCfOrJsSpa =
       hasCloudflareChallenge || (totalDirectChars < 350 && hasNoscriptOrSpaShell);
@@ -925,7 +1246,8 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
         timeRange: 'all',
         region: 'global',
         page: 1,
-        timeoutMs: 7_500,
+        timeoutMs: Math.min(7_500, remainingForExternal),
+        signal,
       },
       async (providerId, attemptCtx): Promise<ProviderOutcome<ReaderContent | null>> => {
         const adapter = READER_ADAPTERS.get(providerId);
@@ -936,7 +1258,7 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
       },
       {
         providerConfig: providers,
-        slotDeadlineMs: 12_000,
+        slotDeadlineMs: Math.min(12_000, remainingForExternal),
         maxTier1Attempts: tier1Chain.length,
         maxTier2Attempts: 2,
       }
@@ -969,25 +1291,7 @@ export async function readWebpage(url: string, context: ProviderContext = {}): P
       };
     }
 
-    return {
-      url: rawUrl,
-      resolvedUrl: targetUrl,
-      title: directResult?.title || `Article on ${domain}`,
-      siteName: domain,
-      heroImage: directResult?.heroImage,
-      excerpt: directResult?.excerpt,
-      type: 'article',
-      paragraphs: [
-        directResult?.excerpt ||
-          'This publisher restricts automated server-side extraction or requires interactive browser authentication.',
-        'Open the direct publisher link below to read the complete article.',
-      ],
-      readingTimeMinutes: 1,
-      extractor: 'fallback',
-      accessType: detectedAccess,
-      accessBlocked: true,
-      isFallback: true,
-    };
+    return buildFallbackNotice();
   } catch (err) {
     if (err instanceof ReaderError) throw err;
     throw new ReaderError('unavailable', 'Unable to render readable content');
