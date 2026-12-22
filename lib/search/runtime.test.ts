@@ -182,7 +182,11 @@ test('executeWithKeylessFirst reserves failover budget so a hanging primary abor
     async (providerId, ctx) => {
       if (providerId === 'keenable') {
         return await new Promise((resolve) => {
+          const keepAlive = setTimeout(() => {
+            resolve({ status: 'error', data: [], tier: 'keyless', error: 'mock-ceiling' });
+          }, slotDeadlineMs + 2_000);
           const onAbort = () => {
+            clearTimeout(keepAlive);
             invoked.push({
               id: providerId,
               timeoutMs: ctx.timeoutMs,
