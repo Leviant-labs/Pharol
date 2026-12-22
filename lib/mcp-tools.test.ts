@@ -174,6 +174,66 @@ test('runStdioMcpServer speaks NDJSON, emits zero bytes for notifications, and e
   assert.deepEqual(frames[3].result, {});
 });
 
+test('runStdioMcpServer pipelines concurrent requests, preserves response order, and coalesces getContext', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (input: string | URL) => {
+    const u = String(input);
+    if (u.includes('slow-1.example.org') || u.includes('slow-2.example.org')) {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const host = new URL(u).hostname;
+      const body = `Substantive paragraph content for pipelined concurrency verification on ${host}. `.repeat(6);
+      return new Response(
+        `<html><head><title>Slow ${host}</title></head><body><article><p>First ${body}</p><p>Second ${body}</p></article></body></html>`,
+        { status: 200, headers: { 'Content-Type': 'text/html' } }
+      );
+    }
+    return new Response('Not found', { status: 404 });
+  });
+
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const stderr = new PassThrough();
+  let stdoutText = '';
+  output.on('data', (chunk) => {
+    stdoutText += chunk.toString('utf8');
+  });
+
+  let contextCalls = 0;
+  const startedAt = Date.now();
+  const serverPromise = runStdioMcpServer({
+    input,
+    output,
+    stderr,
+    getContext: async () => {
+      contextCalls++;
+      return { providerContext: {}, allowMutations: true };
+    },
+  });
+
+  input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'pharol_read', arguments: { url: 'https://slow-1.example.org/a' } } })}\n`);
+  input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'pharol_read', arguments: { url: 'https://slow-2.example.org/b' } } })}\n`);
+  input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' })}\n`);
+  input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'pharol_config', arguments: { action: 'show' } } })}\n`);
+  input.end();
+
+  const code = await serverPromise;
+  const elapsed = Date.now() - startedAt;
+
+  assert.equal(code, 0, 'all pipelined responses must be drained before EOF exit');
+  assert.equal(contextCalls, 1, 'pipelined burst should coalesce getContext()');
+  assert.ok(elapsed < 250, `pipelined requests should execute concurrently, took ${elapsed}ms`);
+
+  const frames = stdoutText
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  assert.equal(frames.length, 4);
+  assert.deepEqual(frames.map((f) => f.id), [1, 2, 3, 4]);
+  assert.ok(frames[0].result.content[0].text.includes('slow-1.example.org'));
+  assert.ok(frames[1].result.content[0].text.includes('slow-2.example.org'));
+  assert.equal(frames[2].result.tools.length, 4);
+  assert.ok(frames[3].result.content[0].text.includes('profile'));
+});
+
 test('POST /api/mcp blocks pharol_config mutations when PHAROL_ORIGIN is set', async () => {
   const prevOrigin = process.env.PHAROL_ORIGIN;
   process.env.PHAROL_ORIGIN = 'https://pharol.example';

@@ -303,4 +303,115 @@ describe('reader-service (Phase 3 keyless-first & classification)', () => {
     assert.equal(page2.nextOffset, undefined);
     assert.match(page2.text, /truncated: false/);
   });
+
+  it('bounds multi-hop slow redirect chains under the unified timeoutMs deadline', async () => {
+    const origFetch = globalThis.fetch;
+    const base = 'https://redirect-chain.example';
+    let hops = 0;
+
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (u.startsWith(`${base}/r`)) {
+        hops++;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        const next = u.endsWith('/r5')
+          ? `${base}/final`
+          : u.replace(/\/r(\d+)$/, (_, n) => `/r${Number(n) + 1}`);
+        return new Response(null, {
+          status: 302,
+          headers: { Location: next },
+        });
+      }
+      return new Response(
+        `<html><head><title>Final</title></head><body><article><p>${'Final destination content '.repeat(20)}</p></article></body></html>`,
+        { status: 200, headers: { 'Content-Type': 'text/html' } }
+      );
+    }) as unknown as typeof fetch;
+
+    try {
+      const startedAt = Date.now();
+      const res = await readWebpage(`${base}/r0`, { timeoutMs: 450 });
+      const elapsedMs = Date.now() - startedAt;
+      assert.ok(
+        elapsedMs < 900,
+        `expected bounded redirect resolution < 900ms, took ${elapsedMs}ms`
+      );
+      assert.ok(hops <= 5, `expected redirect chain to stop early, visited ${hops} hops`);
+      assert.equal(res.isFallback, true);
+      assert.equal(res.accessBlocked, true);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('coalesces concurrent identical readWebpage calls and serves subsequent calls from readerCache', async () => {
+    const origFetch = globalThis.fetch;
+    const targetUrl = 'https://cache-test.example/story';
+    let htmlFetches = 0;
+    const bodyHtml = `<html><head><title>Cached Story</title></head><body><article>
+      <p>${'First detailed paragraph for the cached reader story with plenty of informative text. '.repeat(5)}</p>
+      <p>${'Second detailed paragraph confirming direct extraction from cached HTML response. '.repeat(5)}</p>
+    </article></body></html>`;
+
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (u === targetUrl) {
+        htmlFetches++;
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        return new Response(bodyHtml, {
+          status: 200,
+          headers: { 'Content-Type': 'text/html' },
+        });
+      }
+      return new Response('Unexpected', { status: 500 });
+    }) as unknown as typeof fetch;
+
+    try {
+      const [a, b, c] = await Promise.all([
+        readWebpage(targetUrl),
+        readWebpage(targetUrl),
+        readWebpage(targetUrl),
+      ]);
+      assert.equal(htmlFetches, 1, 'concurrent identical calls should share one upstream fetch');
+      assert.equal(a.title, 'Cached Story');
+      assert.equal(b.title, 'Cached Story');
+      assert.equal(c.title, 'Cached Story');
+
+      const cached = await readWebpage(targetUrl);
+      assert.equal(htmlFetches, 1, 'subsequent call should hit readerCache without a new fetch');
+      assert.equal(cached.title, 'Cached Story');
+      assert.equal(cached.extractor, 'direct');
+      assert.notEqual(cached.isFallback, true);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('extracts a large 1,500-nested-div HTML document within the bounded DOM scoring budget', async () => {
+    const origFetch = globalThis.fetch;
+    const targetUrl = 'https://large-dom.example/article';
+    const depth = 1500;
+    const html = `<html><head><title>Deep DOM Story</title></head><body>${'<div>'.repeat(depth)}<div><p>${'Deep nested article paragraph with substantial content for testing bounded DOM candidate scoring. '.repeat(4)}</p><p>${'Second deep nested paragraph verifying real content extraction from pathological markup. '.repeat(4)}</p></div>${'</div>'.repeat(depth)}</body></html>`;
+
+    globalThis.fetch = (async () =>
+      new Response(html, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      })) as unknown as typeof fetch;
+
+    try {
+      const startedAt = performance.now();
+      const res = await readWebpage(targetUrl);
+      const elapsedMs = performance.now() - startedAt;
+      assert.ok(
+        elapsedMs < 150,
+        `expected large nested-div extraction < 150ms, took ${elapsedMs.toFixed(1)}ms`
+      );
+      assert.equal(res.title, 'Deep DOM Story');
+      assert.ok(res.paragraphs.length >= 1);
+      assert.match(res.paragraphs.join(' '), /Deep nested article paragraph/);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

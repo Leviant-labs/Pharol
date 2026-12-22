@@ -295,6 +295,7 @@ export async function fetchGoogleNewsRss(options: {
 
   const items = parseGoogleNewsRssItems(xml, options.maxItems ?? 18);
   if (items.length === 0) return [];
+  if (options.decodeMode === 'off') return items;
 
   const tokenForIndex = items.map((item) => extractGoogleNewsToken(item.url));
   const tokens = tokenForIndex.filter((t): t is string => Boolean(t));

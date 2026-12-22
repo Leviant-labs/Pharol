@@ -32,9 +32,8 @@ async function initializeParallelSession(
   timeoutMs: number,
   signal?: AbortSignal
 ): Promise<string | null> {
-  const pace = await acquirePacerSlot('parallel', timeoutMs, { maxWaitMs: 1_500, signal });
-  if (!pace.allowed) return null;
-
+  // Session handshake does not consume a search pacer slot; `callParallelSessionTool`
+  // reserves the single pacer slot right before the actual `tools/call`.
   const initRes = await fetchWithDeadline(
     endpoint,
     {

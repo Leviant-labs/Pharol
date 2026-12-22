@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import * as cheerio from 'cheerio';
 import { resolveProviderConfig, type ProviderContext } from './provider-config';
 import { exaAdapter } from './providers/ai/exa';
@@ -27,8 +28,16 @@ import {
 } from './search-engine';
 import { loadSearchProfile } from './search/profile';
 import type { CustomFeedConfig } from './search/opml';
+import type { SearchProfile } from './search/profile-schema';
 import { executeAiPoolSlot } from './search/runtime';
 import { validateFeedUrl } from './search/url-utils';
+import {
+  computeCategoryKeyHash,
+  getCachedTtlValue,
+  getRuntimeStores,
+  runSingleFlight,
+  setCachedTtlValue,
+} from './server-cache';
 import type {
   EngineHealth,
   NewsAccessFilter,
@@ -43,6 +52,8 @@ const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 const CUSTOM_FEED_TIMEOUT_MS = 5_000;
 const CUSTOM_FEED_MAX_BYTES = 2 * 1024 * 1024; // 2 MB
+const NEWS_CACHE_TTL_MS = 120_000;
+const NEWS_CACHE_MAX_ENTRIES = 60;
 
 const NEWS_AI_ADAPTERS = new Map<string, ProviderAdapter>([
   ['tinyfish', tinyfishAdapter],
@@ -50,16 +61,21 @@ const NEWS_AI_ADAPTERS = new Map<string, ProviderAdapter>([
   ['keenable', keenableAdapter],
 ]);
 
-async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = 4500) {
+async function fetchWithTimeout(
+  url: string,
+  options: RequestInit = {},
+  timeoutMs = 4500,
+  signal?: AbortSignal
+) {
   const controller = new AbortController();
   const id = setTimeout(() => controller.abort(), timeoutMs);
+  const combinedSignal = signal
+    ? AbortSignal.any([signal, controller.signal])
+    : controller.signal;
   try {
-    const res = await fetch(url, { ...options, signal: controller.signal });
+    return await fetch(url, { ...options, signal: combinedSignal });
+  } finally {
     clearTimeout(id);
-    return res;
-  } catch (err) {
-    clearTimeout(id);
-    throw err;
   }
 }
 
@@ -96,6 +112,73 @@ async function readResponseTextWithCap(res: Response, maxBytes: number): Promise
 
   const merged = Buffer.concat(chunks.map((c) => Buffer.from(c)));
   return merged.toString('utf8');
+}
+
+function buildNewsProfileDigest(profile: SearchProfile): string {
+  const news = profile.news;
+  const category = profile.categories.news;
+  const sortRecord = (record: Record<string, unknown>): Array<[string, unknown]> =>
+    Object.entries(record).sort(([a], [b]) => a.localeCompare(b));
+  const canonical = {
+    news: {
+      region: news.region,
+      googleNewsDecode: news.googleNewsDecode,
+      maxGoogleNewsDecodes: news.maxGoogleNewsDecodes,
+      substackSearch: news.substackSearch,
+      runOnEmptyQuery: news.runOnEmptyQuery,
+      customFeeds: news.customFeeds.map((feed) => ({
+        name: feed.name,
+        url: feed.url,
+        topic: feed.topic ?? '',
+        enabled: feed.enabled,
+      })),
+    },
+    category: {
+      activeEngines: category.activeEngines,
+      aiPool: category.aiPool ?? null,
+    },
+    fusion: {
+      method: profile.fusion.method,
+      rrfK: profile.fusion.rrfK,
+      engineWeights: sortRecord(profile.fusion.engineWeights),
+      engineFamilies: sortRecord(profile.fusion.engineFamilies),
+    },
+  };
+  return crypto.createHash('sha256').update(JSON.stringify(canonical)).digest('hex').slice(0, 16);
+}
+
+function buildParsedQueryKeyPart(parsed?: ParsedQuery): string {
+  if (!parsed) return '';
+  return JSON.stringify([
+    parsed.site ?? '',
+    parsed.filetype ?? '',
+    parsed.inTitle ?? '',
+    parsed.exactPhrases ?? [],
+    parsed.excludedTerms ?? [],
+    parsed.timeRange ?? '',
+    parsed.newsAccess ?? '',
+    parsed.newsTopic ?? '',
+    parsed.regionOverride ?? '',
+  ]);
+}
+
+function awaitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T | null> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.resolve(null);
+  return new Promise<T | null>((resolve, reject) => {
+    const onAbort = () => resolve(null);
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
 }
 
 function stripDiacritics(input: string): string {
@@ -443,7 +526,8 @@ function formatDateLabel(raw?: string | number): string | undefined {
 
 async function fetchBingNewsRss(
   query: string,
-  regionProfile: RegionProfile
+  regionProfile: RegionProfile,
+  signal?: AbortSignal
 ): Promise<SearchResult[]> {
   const items: SearchResult[] = [];
   try {
@@ -457,7 +541,8 @@ async function fetchBingNewsRss(
           Accept: 'application/rss+xml, application/xml, text/xml',
         },
       },
-      3500
+      3500,
+      signal
     );
     if (!res.ok) return items;
     const xml = await res.text();
@@ -576,7 +661,8 @@ function parseRssOrAtomXml(
 async function fetchDirectWirePackFeeds(
   topic: string,
   query: string | undefined,
-  regionProfile: RegionProfile
+  regionProfile: RegionProfile,
+  signal?: AbortSignal
 ): Promise<SearchResult[]> {
   const feeds = getRegionalWireFeeds(regionProfile.code, topic);
   const results: SearchResult[] = [];
@@ -589,7 +675,12 @@ async function fetchDirectWirePackFeeds(
   await Promise.allSettled(
     feeds.map(async (feed) => {
       try {
-        const res = await fetchWithTimeout(feed.url, { headers: { 'User-Agent': BROWSER_UA } }, 3500);
+        const res = await fetchWithTimeout(
+          feed.url,
+          { headers: { 'User-Agent': BROWSER_UA } },
+          3500,
+          signal
+        );
         if (!res.ok) return;
         const xml = await res.text();
         results.push(...parseRssOrAtomXml(xml, feed, qTerms));
@@ -605,7 +696,8 @@ async function fetchDirectWirePackFeeds(
 async function fetchCustomUserFeeds(
   customFeeds: readonly CustomFeedConfig[],
   topic: string,
-  query: string | undefined
+  query: string | undefined,
+  signal?: AbortSignal
 ): Promise<SearchResult[]> {
   const normTopic = topic.trim().toUpperCase();
   const active = customFeeds.filter(
@@ -637,7 +729,8 @@ async function fetchCustomUserFeeds(
             },
             redirect: 'error',
           },
-          CUSTOM_FEED_TIMEOUT_MS
+          CUSTOM_FEED_TIMEOUT_MS,
+          signal
         );
         if (!res.ok) return;
         const xml = await readResponseTextWithCap(res, CUSTOM_FEED_MAX_BYTES);
@@ -667,6 +760,8 @@ export interface NewsOptions extends ProviderContext {
   parsedQuery?: ParsedQuery;
   acceptLanguage?: string;
   policyOverrides?: SearchPolicyOverrides;
+  signal?: AbortSignal;
+  profile?: SearchProfile;
 }
 
 export interface NewsResponse {
@@ -680,7 +775,10 @@ export interface NewsResponse {
 
 export async function searchNews(options: NewsOptions = {}): Promise<NewsResponse> {
   const providers = resolveProviderConfig(options);
-  const profile = await loadSearchProfile(options.policyOverrides, 'news');
+  const profile =
+    options.profile && !options.policyOverrides
+      ? options.profile
+      : await loadSearchProfile(options.policyOverrides, 'news');
   const q = options.query?.trim();
   const topic = options.topic?.trim() || 'TOP';
   const accessParam = options.access || 'all';
@@ -696,71 +794,103 @@ export async function searchNews(options: NewsOptions = {}): Promise<NewsRespons
       : explicitProfileRegion ?? 'auto';
   const regionProfile = resolveRegionProfile(effectiveRegionInput, q, langParam);
 
-  const effectiveQuery = buildUpstreamNewsQuery(q, topic, regionProfile);
-  const sportsIntent = isSportsQuery(q, topic);
-  const activeEngines = new Set(profile.categories.news.activeEngines.map((e) => e.toLowerCase()));
-  const engineHealth: EngineHealth[] = [];
+  const emptyResponse = (): NewsResponse => ({
+    items: [],
+    featured: null,
+    clusters: [],
+    region: regionProfile.code,
+    sourcesUsed: [],
+    engineHealth: [],
+  });
 
-  const newsAiPool = profile.categories.news.aiPool;
-  const runAiSlot =
-    Boolean(q || profile.news.runOnEmptyQuery) &&
-    Boolean(newsAiPool && newsAiPool.slots > 0);
+  const cacheKey = JSON.stringify([
+    'news',
+    q ?? '',
+    topic.toUpperCase(),
+    accessParam,
+    effectiveRegionInput,
+    regionProfile.code,
+    timeRange,
+    langParam ?? '',
+    buildNewsProfileDigest(profile),
+    buildParsedQueryKeyPart(options.parsedQuery),
+    computeCategoryKeyHash('news', providers),
+  ]);
 
-  const lookbackHours =
-    timeRange === 'day'
-      ? 24
-      : timeRange === 'week'
-      ? 168
-      : timeRange === 'month'
-      ? 720
-      : timeRange === 'year'
-      ? 8760
-      : 48;
-  const startDateIso = new Date(Date.now() - lookbackHours * 3600_000).toISOString().slice(0, 10);
-  const aiTimeRange: TimeRange = timeRange !== 'all' ? timeRange : 'week';
+  if (options.signal?.aborted) return emptyResponse();
 
-  try {
-    const [gnewsRes, ddgRes, bingRes, rssRes, topicJsonRes, customRes, substackRes, aiRes] =
-      await Promise.allSettled([
-        activeEngines.has('google-news')
-          ? fetchGoogleNewsRss({
-              query: q || undefined,
-              topic,
-              region: regionProfile.code,
-              decodeMode: profile.news.googleNewsDecode,
-              maxDecodes: profile.news.maxGoogleNewsDecodes,
-            })
-          : Promise.resolve([]),
-        activeEngines.has('duckduckgo-news')
-          ? searchDuckDuckGoNews(effectiveQuery, regionProfile.code, 3500)
-          : Promise.resolve([]),
-        activeEngines.has('bing-news')
-          ? fetchBingNewsRss(effectiveQuery, regionProfile)
-          : Promise.resolve([]),
-        fetchDirectWirePackFeeds(topic, q, regionProfile),
-        fetchTopicJsonWires(topic, q),
-        fetchCustomUserFeeds(profile.news.customFeeds, topic, q),
-        q && profile.news.substackSearch && activeEngines.has('substack')
-          ? fetchSubstackPosts(q)
-          : Promise.resolve([]),
-        runAiSlot && newsAiPool
-          ? executeAiPoolSlot(
-              newsAiPool,
-              effectiveQuery,
-              {
-                category: 'news',
-                timeRange: aiTimeRange,
+  const { newsCache } = getRuntimeStores();
+  const cached = getCachedTtlValue<NewsResponse>(newsCache, cacheKey);
+  if (cached) return cached;
+
+  const executeNewsSearch = async (signal?: AbortSignal): Promise<NewsResponse> => {
+    const effectiveQuery = buildUpstreamNewsQuery(q, topic, regionProfile);
+    const sportsIntent = isSportsQuery(q, topic);
+    const activeEngines = new Set(profile.categories.news.activeEngines.map((e) => e.toLowerCase()));
+    const engineHealth: EngineHealth[] = [];
+
+    const newsAiPool = profile.categories.news.aiPool;
+    const runAiSlot =
+      Boolean(q || profile.news.runOnEmptyQuery) &&
+      Boolean(newsAiPool && newsAiPool.slots > 0);
+
+    const lookbackHours =
+      timeRange === 'day'
+        ? 24
+        : timeRange === 'week'
+        ? 168
+        : timeRange === 'month'
+        ? 720
+        : timeRange === 'year'
+        ? 8760
+        : 48;
+    const startDateIso = new Date(Date.now() - lookbackHours * 3600_000).toISOString().slice(0, 10);
+    const aiTimeRange: TimeRange = timeRange !== 'all' ? timeRange : 'week';
+
+    try {
+      const [gnewsRes, ddgRes, bingRes, rssRes, topicJsonRes, customRes, substackRes, aiRes] =
+        await Promise.allSettled([
+          activeEngines.has('google-news')
+            ? fetchGoogleNewsRss({
+                query: q || undefined,
+                topic,
                 region: regionProfile.code,
-                page: 1,
-                exaCategory: 'news',
-                startPublishedDate: startDateIso,
-                domainType: 'news',
-              },
-              NEWS_AI_ADAPTERS,
-              { providerConfig: providers }
-            )
-          : Promise.resolve(null),
-      ]);
+                decodeMode: profile.news.googleNewsDecode,
+                maxDecodes: profile.news.maxGoogleNewsDecodes,
+                signal,
+              })
+            : Promise.resolve([]),
+          activeEngines.has('duckduckgo-news')
+            ? searchDuckDuckGoNews(effectiveQuery, regionProfile.code, 3500, signal)
+            : Promise.resolve([]),
+          activeEngines.has('bing-news')
+            ? fetchBingNewsRss(effectiveQuery, regionProfile, signal)
+            : Promise.resolve([]),
+          fetchDirectWirePackFeeds(topic, q, regionProfile, signal),
+          fetchTopicJsonWires(topic, q, 3_000, signal),
+          fetchCustomUserFeeds(profile.news.customFeeds, topic, q, signal),
+          q && profile.news.substackSearch && activeEngines.has('substack')
+            ? fetchSubstackPosts(q, 3_500, signal)
+            : Promise.resolve([]),
+          runAiSlot && newsAiPool
+            ? executeAiPoolSlot(
+                newsAiPool,
+                effectiveQuery,
+                {
+                  category: 'news',
+                  timeRange: aiTimeRange,
+                  region: regionProfile.code,
+                  page: 1,
+                  exaCategory: 'news',
+                  startPublishedDate: startDateIso,
+                  domainType: 'news',
+                  signal,
+                },
+                NEWS_AI_ADAPTERS,
+                { providerConfig: providers }
+              )
+            : Promise.resolve(null),
+        ]);
 
     const aiItems: SearchResult[] = [];
     if (aiRes.status === 'fulfilled' && aiRes.value) {
@@ -789,125 +919,142 @@ export async function searchNews(options: NewsOptions = {}): Promise<NewsRespons
       }
     }
 
-    const combined: SearchResult[] = [
-      ...(gnewsRes.status === 'fulfilled' ? gnewsRes.value : []),
-      ...(ddgRes.status === 'fulfilled' ? ddgRes.value : []),
-      ...(bingRes.status === 'fulfilled' ? bingRes.value : []),
-      ...(rssRes.status === 'fulfilled' ? rssRes.value : []),
-      ...(topicJsonRes.status === 'fulfilled' ? topicJsonRes.value : []),
-      ...(customRes.status === 'fulfilled' ? customRes.value : []),
-      ...(substackRes.status === 'fulfilled' ? substackRes.value : []),
-      ...aiItems,
-    ];
+      const combined: SearchResult[] = [
+        ...(gnewsRes.status === 'fulfilled' ? gnewsRes.value : []),
+        ...(ddgRes.status === 'fulfilled' ? ddgRes.value : []),
+        ...(bingRes.status === 'fulfilled' ? bingRes.value : []),
+        ...(rssRes.status === 'fulfilled' ? rssRes.value : []),
+        ...(topicJsonRes.status === 'fulfilled' ? topicJsonRes.value : []),
+        ...(customRes.status === 'fulfilled' ? customRes.value : []),
+        ...(substackRes.status === 'fulfilled' ? substackRes.value : []),
+        ...aiItems,
+      ];
 
-    const annotated = combined
-      .filter((item) => Boolean(item.url && item.url.startsWith('http')))
-      .map((item) => ({
-        ...item,
-        accessType: classifySourceAccess(item.publisherUrl || item.url),
-      }));
+      const annotated = combined
+        .filter((item) => Boolean(item.url && item.url.startsWith('http')))
+        .map((item) => ({
+          ...item,
+          accessType: classifySourceAccess(item.publisherUrl || item.url),
+        }));
 
-    // Unless user explicitly asked for sports, filter dedicated sports outlets & football noise
-    let balanceCandidates: SearchResult[] = annotated;
-    let sportsFallback: SearchResult[] = [];
-    if (!sportsIntent) {
-      const generalItems: SearchResult[] = [];
-      for (const item of annotated) {
-        if (classifySportsNewsItem(item) === 'general') {
-          generalItems.push(item);
+      // Unless user explicitly asked for sports, filter dedicated sports outlets & football noise
+      let balanceCandidates: SearchResult[] = annotated;
+      let sportsFallback: SearchResult[] = [];
+      if (!sportsIntent) {
+        const generalItems: SearchResult[] = [];
+        for (const item of annotated) {
+          if (classifySportsNewsItem(item) === 'general') {
+            generalItems.push(item);
+          } else {
+            sportsFallback.push(item);
+          }
+        }
+        if (generalItems.length >= 6) {
+          balanceCandidates = generalItems;
+          sportsFallback = [];
         } else {
-          sportsFallback.push(item);
+          balanceCandidates = generalItems;
         }
       }
-      if (generalItems.length >= 6) {
-        balanceCandidates = generalItems;
-        sportsFallback = [];
-      } else {
-        balanceCandidates = generalItems;
-      }
+
+      const rankedGeneral = fuseAndRankResults(
+        balanceCandidates,
+        q || undefined,
+        { regionCode: regionProfile.code, category: 'news' },
+        profile.fusion
+      );
+      const rankedFallback =
+        sportsFallback.length > 0
+          ? fuseAndRankResults(
+              sportsFallback,
+              q || undefined,
+              { regionCode: regionProfile.code, category: 'news' },
+              profile.fusion
+            )
+          : [];
+      const ranked = [...rankedGeneral, ...rankedFallback];
+      const hasSyntaxFilters = Boolean(
+        options.parsedQuery &&
+          (options.parsedQuery.site ||
+            options.parsedQuery.filetype ||
+            options.parsedQuery.inTitle ||
+            options.parsedQuery.exactPhrases.length > 0 ||
+            options.parsedQuery.excludedTerms.length > 0)
+      );
+      const syntaxFiltered =
+        timeRange !== 'all' || hasSyntaxFilters
+          ? filterResultsBySyntax(
+              ranked,
+              options.parsedQuery ?? {
+                raw: q || '',
+                cleanQuery: q || '',
+                exactPhrases: [],
+                excludedTerms: [],
+                timeRange,
+              },
+              timeRange
+            )
+          : ranked;
+      const filtered = filterNewsByAccess(syntaxFiltered, accessParam);
+      const clusters = extractTopicClusters(filtered);
+
+      return {
+        items: filtered,
+        featured: filtered[0] || null,
+        clusters,
+        region: regionProfile.code,
+        sourcesUsed: Array.from(new Set(filtered.flatMap((r) => r.engine.split(', ')))),
+        engineHealth,
+      };
+    } catch {
+      const fallbackItems: SearchResult[] = [
+        {
+          id: 'fallback-news-1',
+          title: 'BBC World News — Live International Reporting',
+          url: 'https://www.bbc.com/news/world',
+          displayedUrl: 'bbc.com',
+          snippet: 'Direct international journalism, policy updates, and verified field reports.',
+          engine: 'bbc',
+          category: 'news',
+          publishedDate: 'Today',
+          author: 'BBC News',
+        },
+        {
+          id: 'fallback-news-2',
+          title: 'Ars Technica — Technology, Science, and Policy Coverage',
+          url: 'https://arstechnica.com/',
+          displayedUrl: 'arstechnica.com',
+          snippet: 'In-depth technical reporting on computing, hardware, spaceflight, and open-source software.',
+          engine: 'arstechnica',
+          category: 'news',
+          publishedDate: 'Today',
+          author: 'Ars Technica',
+        },
+      ];
+
+      return {
+        items: fallbackItems,
+        featured: fallbackItems[0],
+        clusters: extractTopicClusters(fallbackItems),
+        sourcesUsed: ['bbc', 'arstechnica'],
+        engineHealth: [],
+      };
     }
+  };
 
-    const rankedGeneral = fuseAndRankResults(
-      balanceCandidates,
-      q || undefined,
-      { regionCode: regionProfile.code, category: 'news' },
-      profile.fusion
+  const sharedResult = await awaitWithAbort(
+    runSingleFlight(cacheKey, () => executeNewsSearch(undefined)),
+    options.signal
+  );
+  if (!sharedResult) return emptyResponse();
+  if (sharedResult.items.length > 0 && !options.signal?.aborted) {
+    setCachedTtlValue(
+      newsCache,
+      cacheKey,
+      sharedResult,
+      NEWS_CACHE_TTL_MS,
+      NEWS_CACHE_MAX_ENTRIES
     );
-    const rankedFallback =
-      sportsFallback.length > 0
-        ? fuseAndRankResults(
-            sportsFallback,
-            q || undefined,
-            { regionCode: regionProfile.code, category: 'news' },
-            profile.fusion
-          )
-        : [];
-    const ranked = [...rankedGeneral, ...rankedFallback];
-    const hasSyntaxFilters = Boolean(
-      options.parsedQuery &&
-        (options.parsedQuery.site ||
-          options.parsedQuery.filetype ||
-          options.parsedQuery.inTitle ||
-          options.parsedQuery.exactPhrases.length > 0 ||
-          options.parsedQuery.excludedTerms.length > 0)
-    );
-    const syntaxFiltered =
-      timeRange !== 'all' || hasSyntaxFilters
-        ? filterResultsBySyntax(
-            ranked,
-            options.parsedQuery ?? {
-              raw: q || '',
-              cleanQuery: q || '',
-              exactPhrases: [],
-              excludedTerms: [],
-              timeRange,
-            },
-            timeRange
-          )
-        : ranked;
-    const filtered = filterNewsByAccess(syntaxFiltered, accessParam);
-    const clusters = extractTopicClusters(filtered);
-
-    return {
-      items: filtered,
-      featured: filtered[0] || null,
-      clusters,
-      region: regionProfile.code,
-      sourcesUsed: Array.from(new Set(filtered.flatMap((r) => r.engine.split(', ')))),
-      engineHealth,
-    };
-  } catch {
-    const fallbackItems: SearchResult[] = [
-      {
-        id: 'fallback-news-1',
-        title: 'BBC World News — Live International Reporting',
-        url: 'https://www.bbc.com/news/world',
-        displayedUrl: 'bbc.com',
-        snippet: 'Direct international journalism, policy updates, and verified field reports.',
-        engine: 'bbc',
-        category: 'news',
-        publishedDate: 'Today',
-        author: 'BBC News',
-      },
-      {
-        id: 'fallback-news-2',
-        title: 'Ars Technica — Technology, Science, and Policy Coverage',
-        url: 'https://arstechnica.com/',
-        displayedUrl: 'arstechnica.com',
-        snippet: 'In-depth technical reporting on computing, hardware, spaceflight, and open-source software.',
-        engine: 'arstechnica',
-        category: 'news',
-        publishedDate: 'Today',
-        author: 'Ars Technica',
-      },
-    ];
-
-    return {
-      items: fallbackItems,
-      featured: fallbackItems[0],
-      clusters: extractTopicClusters(fallbackItems),
-      sourcesUsed: ['bbc', 'arstechnica'],
-      engineHealth: [],
-    };
   }
+  return sharedResult;
 }

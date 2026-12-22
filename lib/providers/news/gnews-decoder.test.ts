@@ -141,6 +141,139 @@ test('fetchGoogleNewsRss bounds hybrid Fbv4je decodes to 6 and flushes GNewsUrlC
   }
 });
 
+test('fetchGoogleNewsRss lazy-only performs 0 Fbv4je decodes, preserves sourceDomain, and applies GNewsUrlCache hits', async () => {
+  const env = makeTempDir();
+  const prevFetch = globalThis.fetch;
+  const prevTransport = process.env.PHAROL_WEB_TRANSPORT;
+  process.env.PHAROL_WEB_TRANSPORT = 'fetch';
+
+  try {
+    const cache = new GNewsUrlCache();
+    await cache.setMany({ TOK_CACHED: 'https://cached.example.org/story-1' }, 1733133600);
+
+    const rssXml = `<?xml version="1.0"?><rss version="2.0"><channel>
+      <item>
+        <title>Grid battery storage reaches record quarter - Wire Zero</title>
+        <link>https://news.google.com/rss/articles/TOK_FRESH?oc=5</link>
+        <source url="https://wire0.example.org">Wire Zero</source>
+      </item>
+      <item>
+        <title>European panel reviews AI compute standards - Wire One</title>
+        <link>https://news.google.com/rss/articles/TOK_CACHED?oc=5</link>
+        <source url="https://wire1.example.org">Wire One</source>
+      </item>
+    </channel></rss>`;
+
+    let decodePageCalls = 0;
+    let rpcCalls = 0;
+    mockFetch(async (input: string | URL) => {
+      const urlStr = String(input);
+      if (urlStr.startsWith('https://news.google.com/rss')) {
+        return new Response(rssXml, { status: 200, headers: { 'Content-Type': 'application/xml' } });
+      }
+      if (urlStr.startsWith('https://news.google.com/articles/')) {
+        decodePageCalls++;
+        return new Response('', { status: 500 });
+      }
+      if (urlStr.includes('/_/DotsSplashUi/data/batchexecute')) {
+        rpcCalls++;
+        return new Response('', { status: 500 });
+      }
+      return new Response('not found', { status: 404 });
+    });
+
+    const results = await fetchGoogleNewsRss({
+      query: 'europe',
+      region: 'en-US',
+      decodeMode: 'lazy-only',
+      maxDecodes: 6,
+    });
+
+    assert.equal(results.length, 2);
+    assert.equal(decodePageCalls, 0);
+    assert.equal(rpcCalls, 0);
+
+    assert.equal(results[0].url, 'https://news.google.com/rss/articles/TOK_FRESH?oc=5');
+    assert.equal(results[0].sourceDomain, 'wire0.example.org');
+
+    assert.equal(results[1].url, 'https://cached.example.org/story-1');
+    assert.equal(results[1].sourceDomain, 'wire1.example.org');
+    assert.equal(results[1].displayedUrl, 'cached.example.org › story-1');
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevTransport === undefined) delete process.env.PHAROL_WEB_TRANSPORT;
+    else process.env.PHAROL_WEB_TRANSPORT = prevTransport;
+    env.cleanup();
+  }
+});
+
+test('fetchGoogleNewsRss decodeMode off returns items without reading GNewsUrlCache', async () => {
+  const env = makeTempDir();
+  const prevFetch = globalThis.fetch;
+  const origGetMany = GNewsUrlCache.prototype.getMany;
+  let getManyCalls = 0;
+  GNewsUrlCache.prototype.getMany = async function (
+    this: GNewsUrlCache,
+    tokens: readonly string[]
+  ) {
+    getManyCalls++;
+    return origGetMany.call(this, tokens);
+  };
+
+  try {
+    const cache = new GNewsUrlCache();
+    await cache.setMany({ TOK_OFF: 'https://cached.example.org/should-not-apply' }, 1733133600);
+
+    const rssXml = `<?xml version="1.0"?><rss version="2.0"><channel>
+      <item>
+        <title>Maritime shipping insurers update routing premiums - Wire Off</title>
+        <link>https://news.google.com/rss/articles/TOK_OFF?oc=5</link>
+        <source url="https://wire.example.org">Wire Off</source>
+      </item>
+    </channel></rss>`;
+
+    mockFetch(async (input: string | URL) => {
+      if (String(input).startsWith('https://news.google.com/rss')) {
+        return new Response(rssXml, { status: 200, headers: { 'Content-Type': 'application/xml' } });
+      }
+      return new Response('', { status: 404 });
+    });
+
+    const results = await fetchGoogleNewsRss({
+      query: 'europe',
+      region: 'en-US',
+      decodeMode: 'off',
+    });
+
+    assert.equal(results.length, 1);
+    assert.equal(getManyCalls, 0);
+    assert.equal(results[0].url, 'https://news.google.com/rss/articles/TOK_OFF?oc=5');
+    assert.equal(results[0].sourceDomain, 'wire.example.org');
+  } finally {
+    GNewsUrlCache.prototype.getMany = origGetMany;
+    globalThis.fetch = prevFetch;
+    env.cleanup();
+  }
+});
+
+test('GNewsUrlCache memoizes sanitized entries and reflects setMany updates immediately', async () => {
+  const env = makeTempDir();
+  try {
+    const cache = new GNewsUrlCache();
+    await cache.setMany({ TOK_A: 'https://a.example.org/1' }, 1000);
+    const first = await cache.getMany(['TOK_A']);
+    assert.equal(first.get('TOK_A'), 'https://a.example.org/1');
+
+    await cache.setMany({ TOK_B: 'https://b.example.org/2' }, 2000);
+    const second = await cache.getMany(['TOK_A', 'TOK_B', 'TOK_MISSING']);
+    assert.equal(second.get('TOK_A'), 'https://a.example.org/1');
+    assert.equal(second.get('TOK_B'), 'https://b.example.org/2');
+    assert.equal(second.has('TOK_MISSING'), false);
+  } finally {
+    env.cleanup();
+  }
+});
+
 test('gnews-decoder trips 15m circuit breaker on consent.google.com, HTTP 429, and parse failure', async () => {
   const env = makeTempDir();
   const prevFetch = globalThis.fetch;
