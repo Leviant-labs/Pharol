@@ -29,6 +29,7 @@ const rootSources = [
   'server-cache',
   'server-search',
   'suggest-service',
+  'ui-launcher',
   'weather-service',
 ];
 

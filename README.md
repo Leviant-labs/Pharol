@@ -267,6 +267,7 @@ pharol search --json --fusion rrf --no-ai "sqlite wal mode"
 pharol read --format markdown https://en.wikipedia.org/wiki/Lisbon
 pharol paper search --sources fast "retrieval augmented generation"
 pharol plugin install antigravity   # or: claude | opencode | cursor
+pharol ui                           # launch the web UI (http://localhost:3000)
 pharol keys list
 pharol config show
 pharol config set fusion.method consensus

@@ -30,6 +30,7 @@ pharol read --format markdown https://en.wikipedia.org/wiki/Lisbon
 pharol read --max-chars 8000 --offset 16000 https://example.org/long-page
 pharol plugin install claude    # antigravity | claude | opencode | cursor
 pharol plugin print-config      # MCP config snippet for manual setup
+pharol ui                       # launch the web UI (auto-bootstraps ~/.pharol/web if outside a checkout)
 pharol paper search "attention is all you need" --json
 pharol keys list --json
 pharol config show
@@ -299,9 +300,29 @@ prints the equivalent `npx -y @leviant-labs/pharol-cli mcp` registration for
 pasting into host settings by hand. Restart the client afterwards so the
 four tools appear.
 
+## `pharol ui`
+
+```sh
+pharol ui                                   # launch on http://localhost:3000 and open browser
+pharol ui --port 3001 --no-open             # custom port, headless
+pharol ui --dev                             # Next.js dev mode (clears stale prod .next first)
+pharol ui --dir /path/to/Pharol             # run from a specific checkout
+pharol ui --rebuild                         # force a fresh production standalone build
+pharol ui --update                          # pull latest main when using ~/.pharol/web
+pharol ui --dry-run --json                  # inspect resolved appDir, mode, and URL
+```
+
+`pharol ui` resolves the web app in order: `--dir`, `PHAROL_WEB_DIR`, a Pharol
+checkout walking up from the current directory, the repo containing the CLI, or
+a managed shallow clone at `~/.pharol/web` (requires `git`). Production mode
+runs Next.js standalone `server.js` after syncing `.next/static` and `public/`.
+If Pharol is already serving `/api/capabilities` on the target host and port,
+`pharol ui` prints the URL, opens the browser (unless `--no-open`), and exits `0`.
+
 ## Environment
 
-- `PHAROL_DATA_DIR` — data home (default `~/.pharol`); vault + config live here.
+- `PHAROL_DATA_DIR` — data home (default `~/.pharol`); vault, config, and managed `web/` checkout live here.
+- `PHAROL_WEB_DIR` — explicit path to a Pharol web app checkout for `pharol ui`.
 - `PHAROL_CONFIG_PATH` — explicit config file path.
 - `PHAROL_CREDENTIAL_STORE_MODE=auto|local|cookie-only` — credential store mode.
 - `PHAROL_WEB_TRANSPORT=fetch` — use plain `fetch` instead of `impit`.
