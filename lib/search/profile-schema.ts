@@ -249,7 +249,7 @@ export const DEFAULT_SEARCH_PROFILE: SearchProfile = {
   },
   news: {
     region: 'auto',
-    googleNewsDecode: 'hybrid',
+    googleNewsDecode: 'lazy-only',
     maxGoogleNewsDecodes: 6,
     substackSearch: true,
     runOnEmptyQuery: false,
