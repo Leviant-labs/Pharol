@@ -88,6 +88,7 @@ const help = `Usage: pharol search [options] [query]
        pharol keys <list|set|remove|clear|import-env> [args]
        pharol config <show|set|edit|export|import|reset> [args]
        pharol plugin <install|print-config> [antigravity|claude|opencode|cursor] [--npx] [--target <dir>]
+       pharol ui [--port <n>] [--host <host>] [--dir <path>] [--dev] [--rebuild] [--update] [--no-open] [--dry-run] [--json]
        pharol mcp
 
 Common options:
@@ -145,6 +146,10 @@ Plugin commands:
                          Install Antigravity plugin bundle or print MCP config for claude/opencode/cursor
   plugin print-config [client] [--npx] [--json]
                          Print ready-to-paste MCP server JSON config
+
+UI command:
+  ui [--port <n>] [--host <host>] [--dir <path>] [--dev] [--rebuild] [--update] [--no-open] [--dry-run] [--json]
+                         Launch the Pharol web UI (uses local checkout or bootstraps ~/.pharol/web)
 
 MCP command:
   mcp                    Run the 4-tool Pharol MCP server over stdio (NDJSON)
@@ -549,6 +554,66 @@ function parseConfig(args: string[]): {
     subcommand,
     args: subArgs,
     json: values.json,
+  };
+}
+
+function parseUi(args: string[]) {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      port: { type: 'string' },
+      host: { type: 'string', default: 'localhost' },
+      dir: { type: 'string' },
+      dev: { type: 'boolean' },
+      rebuild: { type: 'boolean' },
+      update: { type: 'boolean' },
+      'no-open': { type: 'boolean' },
+      'dry-run': { type: 'boolean' },
+      json: { type: 'boolean' },
+      verbose: { type: 'boolean' },
+      help: { type: 'boolean', short: 'h' },
+    },
+  });
+  if (values.verbose) verboseEnabled = true;
+  if (values.help) return;
+  if (positionals.length > 0) {
+    throw new Error('ui does not accept positional arguments');
+  }
+
+  let port = 3000;
+  if (values.port !== undefined) {
+    if (!/^\d+$/.test(values.port)) {
+      throw new Error('--port must be an integer from 1 to 65535');
+    }
+    const parsedPort = Number(values.port);
+    if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+      throw new Error('--port must be an integer from 1 to 65535');
+    }
+    port = parsedPort;
+  } else if (process.env.PORT && /^\d+$/.test(process.env.PORT.trim())) {
+    const envPort = Number(process.env.PORT.trim());
+    if (Number.isInteger(envPort) && envPort >= 1 && envPort <= 65535) {
+      port = envPort;
+    }
+  }
+
+  const host = values.host.trim();
+  if (!host || /[\s/\\]/.test(host)) {
+    throw new Error('--host must be a valid hostname or IP address');
+  }
+
+  return {
+    port,
+    host,
+    dir: values.dir,
+    dev: Boolean(values.dev),
+    rebuild: Boolean(values.rebuild),
+    update: Boolean(values.update),
+    open: !values['no-open'],
+    dryRun: Boolean(values['dry-run']),
+    json: Boolean(values.json),
+    cliVersion: readCliVersion(),
   };
 }
 
@@ -1076,6 +1141,7 @@ async function main(args: string[]): Promise<number> {
     | ({ command: 'keys' } & NonNullable<ReturnType<typeof parseKeys>>)
     | ({ command: 'config' } & NonNullable<ReturnType<typeof parseConfig>>)
     | ({ command: 'plugin' } & NonNullable<ReturnType<typeof parsePlugin>>)
+    | ({ command: 'ui' } & NonNullable<ReturnType<typeof parseUi>>)
     | { command: 'mcp' }
     | undefined;
 
@@ -1098,6 +1164,9 @@ async function main(args: string[]): Promise<number> {
     } else if (command === 'plugin') {
       const parsed = parsePlugin(rest);
       if (parsed) options = { command, ...parsed };
+    } else if (command === 'ui') {
+      const parsed = parseUi(rest);
+      if (parsed) options = { command, ...parsed };
     } else if (command === 'mcp') {
       if (rest.includes('--help') || rest.includes('-h')) {
         options = undefined;
@@ -1107,7 +1176,7 @@ async function main(args: string[]): Promise<number> {
         options = { command: 'mcp' };
       }
     } else {
-      throw new Error('expected search, read, paper, keys, config, plugin, or mcp command');
+      throw new Error('expected search, read, paper, keys, config, plugin, ui, or mcp command');
     }
   } catch (error) {
     process.stderr.write(
@@ -1126,6 +1195,10 @@ async function main(args: string[]): Promise<number> {
   }
   if (options.command === 'plugin') {
     return runPluginCommand(options);
+  }
+  if (options.command === 'ui') {
+    const { runUiCommand } = await import('./ui-launcher.js');
+    return runUiCommand(options);
   }
   if (options.command === 'config') {
     return runConfigCommand(options);
@@ -1200,6 +1273,8 @@ void main(process.argv.slice(2))
         ? 'paper'
         : process.argv[2] === 'mcp'
         ? 'mcp'
+        : process.argv[2] === 'ui'
+        ? 'ui'
         : 'search';
     const rawDetail =
       error instanceof Error ? (verboseEnabled && error.stack ? error.stack : error.message) : String(error);

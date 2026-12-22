@@ -40,9 +40,10 @@ function run(...args) {
   return runWithEnv({}, ...args);
 }
 
-test('CLI help describes search, read, paper, keys, config, mcp, and machine-readable output', async () => {
+test('CLI help describes search, read, paper, keys, config, ui, mcp, and machine-readable output', async () => {
   const { stdout, stderr } = await run('--help');
   assert.match(stdout, /pharol search/);
+  assert.match(stdout, /pharol ui/);
   assert.match(stdout, /pharol read/);
   assert.match(stdout, /pharol paper/);
   assert.match(stdout, /pharol keys/);
@@ -181,6 +182,21 @@ test('CLI read supports --max-chars and --offset pagination', async () => {
   const url = 'https://example.org/reader-fixture';
   const { stdout } = await run('read', '--format', 'markdown', '--max-chars', '60', '--offset', '0', url);
   assert.ok(stdout.trim().length <= 65);
+});
+
+test('CLI ui --dry-run --json reports resolved checkout and rejects invalid port', async () => {
+  const { stdout, stderr } = await run('ui', '--dry-run', '--json', '--port', '3099');
+  assert.equal(stderr, '');
+  const summary = JSON.parse(stdout);
+  assert.equal(summary.url, 'http://localhost:3099');
+  assert.equal(summary.mode, 'prod');
+  assert.equal(summary.exists, true);
+
+  await assert.rejects(run('ui', '--port', '99999'), (error) => {
+    assert.equal(error.code, 2);
+    assert.match(error.stderr, /--port must be an integer from 1 to 65535/);
+    return true;
+  });
 });
 
 test('CLI usage errors write only to stderr and exit 2', async () => {

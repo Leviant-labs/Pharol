@@ -14,7 +14,7 @@
     "smoke:cli": "node scripts/cli-pack-smoke.cjs",
     "start": "next start",
     "lint": "eslint .",
-    "test": "node --import tsx --test lib/search-engine.test.ts lib/mcp-tools.test.ts lib/web-engines.test.ts lib/browser-transport.test.ts lib/provider-credentials.test.ts lib/provider-adapters.test.ts lib/paper-tools.test.ts lib/search/opml.test.ts lib/search/profile.test.ts lib/search/runtime.test.ts lib/search/fusion.test.ts lib/search/credentials-store.test.ts lib/providers/news/gnews-decoder.test.ts lib/reader-service.test.ts lib/news-service.test.ts lib/openalex.test.ts app/api/config/route.test.ts lib/local-storage.test.ts packages/plugin/plugin.test.ts",
+    "test": "node --import tsx --test lib/search-engine.test.ts lib/mcp-tools.test.ts lib/web-engines.test.ts lib/browser-transport.test.ts lib/provider-credentials.test.ts lib/provider-adapters.test.ts lib/paper-tools.test.ts lib/search/opml.test.ts lib/search/profile.test.ts lib/search/runtime.test.ts lib/search/fusion.test.ts lib/search/credentials-store.test.ts lib/providers/news/gnews-decoder.test.ts lib/reader-service.test.ts lib/news-service.test.ts lib/openalex.test.ts app/api/config/route.test.ts lib/local-storage.test.ts lib/ui-launcher.test.ts packages/plugin/plugin.test.ts",
     "clean": "rm -rf .next"
   },
   "engines": {
