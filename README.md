@@ -45,10 +45,9 @@ required.
   or `pharol config`). Optional provider keys use an authenticated encrypted,
   HttpOnly cookie (`<= 2,500 B` payload budget) with an eight-hour expiry. No
   database is required.
-- **MCP server** at `/api/mcp` exposing `web_search`, `news_search`,
-  `academic_search` (with optional `fusion`, `strategy`, `engines`, `noAi`
-  overrides), `read_webpage`, `suggest_queries`, `get_weather`, plus six
-  Paper Search/OpenAlex tools described below.
+- **MCP server** (compact 4-tool surface): `pharol_search`, `pharol_read`,
+  `pharol_paper`, and `pharol_config` exposed identically over both
+  `pharol mcp` (stdio NDJSON, recommended) and `/api/mcp` (HTTP JSON-RPC).
 - **OpenSearch** descriptor at `/opensearch.xml` for browser search-bar
   integration.
 
@@ -113,7 +112,7 @@ split-tier LRU cache + cooldown ledger.
 - **Tier & credential cache isolation**: `runMetasearch` partitions cache keys by tier provenance and `computeCategoryKeyHash`, and `provider-credentials` binds encrypted cookies to `sameOrigin(req)` (`<= 2,500 B` sealed payload budget) with `Cache-Control: private, no-store` and `Vary: Cookie`.
 - **Engine-family consensus fairness**: `deduplicateAndRank` / `fuseAndRankResults` groups `duckduckgo-news` and `bing-news` under `bing-news-index` so multi-engine consensus bonuses are awarded at most once per distinct engine family.
 - **Explicit split-tier cooldowns**: `duckduckgo` raises `cooldown` on anomaly/challenge pages and HTTP `429`/`402`/`403` errors enter `keyless` vs `keyed` cooldown records in `server-cache.ts` rather than masking blocks as empty successes.
-- **Read-only MCP tool contract**: All 12 tools in `SEARX_MCP_TOOLS` (`lib/mcp-tools.ts`) declare `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, and `openWorldHint: true`, with fail-closed `-32602` validation on policy arguments.
+- **Compact 4-tool MCP contract**: `SEARX_MCP_TOOLS` (`lib/mcp-tools.ts`) exposes exactly 4 tools (`pharol_search`, `pharol_read`, `pharol_paper`, `pharol_config`) with fail-closed `-32602` validation on policy arguments; `pharol_config` mutations (`set`, `reset`) are restricted to stdio or verified same-origin loopback HTTP.
 
 ## Global Side Effects
 
@@ -243,12 +242,14 @@ curl -fsSL https://raw.githubusercontent.com/Leviant-labs/Pharol/main/install.sh
 irm https://raw.githubusercontent.com/Leviant-labs/Pharol/main/install.ps1 | iex
 ```
 
-**npm (GitHub Release tarball or registry):**
+**npm (recommended if Node.js `>=20.18.1` is installed):**
 
 ```sh
-npm install -g https://github.com/Leviant-labs/Pharol/releases/download/v0.2.1/leviant-labs-pharol-cli-0.2.1.tgz
-# Or once published to the npm registry:
-# npm install -g @leviant-labs/pharol-cli
+npm install -g @leviant-labs/pharol-cli
+# Or run the MCP server directly without a global install:
+# npx -y @leviant-labs/pharol-cli mcp
+# Or install from the GitHub Release tarball:
+# npm install -g https://github.com/Leviant-labs/Pharol/releases/download/v0.2.1/leviant-labs-pharol-cli-0.2.1.tgz
 ```
 
 **From a source checkout:**
