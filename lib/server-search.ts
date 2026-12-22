@@ -308,6 +308,7 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
         timeRange: options.timeRange && options.timeRange !== 'all' ? options.timeRange : undefined,
         acceptLanguage: options.acceptLanguage,
         policyOverrides: options.policyOverrides,
+        signal: options.signal,
         userConfig: options.userConfig,
         providerDefaults: options.providerDefaults,
       });
@@ -544,7 +545,8 @@ export async function runMetasearch(options: RunMetasearchOptions): Promise<Sear
         timeRange: timeRange !== 'all' ? timeRange : undefined,
         parsedQuery,
         acceptLanguage: options.acceptLanguage,
-        policyOverrides: profileOverrides,
+        profile,
+        signal: deadlineController.signal,
         userConfig: options.userConfig,
         providerDefaults: options.providerDefaults,
       });
