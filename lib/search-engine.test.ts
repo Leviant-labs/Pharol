@@ -1169,5 +1169,286 @@ test('runMetasearch warns on Boolean OR and includeSyntheticFallbacks:false retu
   }
 });
 
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function abortableHangingFetch(_input: string | URL | Request, init?: RequestInit): Promise<Response> {
+  return new Promise((_resolve, reject) => {
+    const signal = init?.signal;
+    if (signal?.aborted) {
+      reject(new Error('aborted'));
+      return;
+    }
+    signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+  });
+}
+
+async function withTempSearchProfile<T>(fn: () => Promise<T>): Promise<T> {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pharol-search-graph-test-'));
+  const prevDataDir = process.env.PHAROL_DATA_DIR;
+  const prevConfigPath = process.env.PHAROL_CONFIG_PATH;
+  process.env.PHAROL_DATA_DIR = tmpDir;
+  process.env.PHAROL_CONFIG_PATH = path.join(tmpDir, 'config.json');
+  clearSearchCache();
+  await saveSearchProfile(DEFAULT_SEARCH_PROFILE);
+  try {
+    return await fn();
+  } finally {
+    clearSearchCache();
+    if (prevDataDir === undefined) delete process.env.PHAROL_DATA_DIR;
+    else process.env.PHAROL_DATA_DIR = prevDataDir;
+    if (prevConfigPath === undefined) delete process.env.PHAROL_CONFIG_PATH;
+    else process.env.PHAROL_CONFIG_PATH = prevConfigPath;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+test('runMetasearch enforces deadlineMs when supplemental news and enrichment requests hang', async () => {
+  await withTempSearchProfile(async () => {
+    const origFetch = globalThis.fetch;
+    let hangingHits = 0;
+
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (u.includes('/w/api.php') && u.includes('generator=search')) {
+        return jsonResponse({
+          query: {
+            pages: {
+              '123': {
+                pageid: 123,
+                title: 'Alpha Test',
+                index: 1,
+                extract: 'Alpha test extract',
+                fullurl: 'https://en.wikipedia.org/wiki/Alpha_Test',
+              },
+            },
+          },
+        });
+      }
+      if (u.includes('/api/rest_v1/page/summary/')) {
+        return jsonResponse({
+          type: 'standard',
+          title: 'Alpha Test',
+          extract: 'Alpha test extract',
+          description: 'Test subject',
+          wikibase_item: 'Q42',
+          content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/Alpha_Test' } },
+        });
+      }
+      if (u.includes('/api/rest_v1/page/media-list/') || u.includes('wikidata.org') || u.includes('bing.com/news')) {
+        hangingHits++;
+        return abortableHangingFetch(input, init);
+      }
+      return jsonResponse({ results: [], items: [], crates: [], hits: [] });
+    }) as unknown as typeof fetch;
+
+    try {
+      const startedAt = Date.now();
+      const resp = await runMetasearch({
+        rawQuery: 'alpha test deadline',
+        category: 'all',
+        page: 1,
+        enginesParam: 'wikipedia,bing-news',
+        deadlineMs: 250,
+      });
+      const elapsed = Date.now() - startedAt;
+
+      assert.ok(elapsed < 1_200, `Expected deadline-bounded return, took ${elapsed}ms`);
+      assert.ok(
+        resp.results.some((r) => r.engine === 'wikipedia' && r.title.includes('Alpha Test')),
+        'Core Wikipedia results should be returned despite hanging supplemental endpoints'
+      );
+      assert.ok(
+        resp.engineHealth?.some((h) => h.engine === 'wikipedia' && h.status === 'ok'),
+        'Wikipedia engine health should be recorded as ok'
+      );
+      assert.ok(hangingHits > 0, 'Expected hanging news/enrichment requests to have started');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});
+
+test('wikiTask emits Wikipedia search results before slow Commons/Wikidata enrichment resolves', async () => {
+  await withTempSearchProfile(async () => {
+    const origFetch = globalThis.fetch;
+    let wikiBatchAt: number | null = null;
+    let enrichmentHits = 0;
+    const startedAt = Date.now();
+
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (u.includes('/w/api.php') && u.includes('generator=search')) {
+        return jsonResponse({
+          query: {
+            pages: {
+              '1': {
+                pageid: 1,
+                title: 'Graph Theory',
+                index: 1,
+                extract: 'Graph theory overview',
+                fullurl: 'https://en.wikipedia.org/wiki/Graph_Theory',
+              },
+              '2': {
+                pageid: 2,
+                title: 'Search Graph',
+                index: 2,
+                extract: 'Search graph overview',
+                fullurl: 'https://en.wikipedia.org/wiki/Search_Graph',
+              },
+            },
+          },
+        });
+      }
+      if (u.includes('/api/rest_v1/page/summary/')) {
+        return jsonResponse({
+          type: 'standard',
+          title: 'Graph Theory',
+          extract: 'Graph theory detailed extract',
+          description: 'Math topic',
+          wikibase_item: 'Q42',
+          content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/Graph_Theory' } },
+        });
+      }
+      if (u.includes('/api/rest_v1/page/media-list/') || u.includes('wikidata.org')) {
+        enrichmentHits++;
+        return abortableHangingFetch(input, init);
+      }
+      return jsonResponse({ results: [], items: [], crates: [], hits: [] });
+    }) as unknown as typeof fetch;
+
+    try {
+      const resp = await runMetasearch({
+        rawQuery: 'graph search traversal',
+        category: 'all',
+        page: 1,
+        enginesParam: 'wikipedia',
+        deadlineMs: 2_000,
+        onBatch: (partial) => {
+          if (wikiBatchAt === null && partial.results.some((r) => r.engine === 'wikipedia')) {
+            wikiBatchAt = Date.now() - startedAt;
+          }
+        },
+      });
+      const elapsed = Date.now() - startedAt;
+
+      assert.ok(wikiBatchAt !== null, 'Expected a Wikipedia results batch to be emitted');
+      assert.ok(
+        wikiBatchAt! < 700,
+        `Expected Wikipedia batch before slow enrichment, got ${wikiBatchAt}ms`
+      );
+      assert.ok(enrichmentHits > 0, 'Expected slow Commons/Wikidata enrichment to be attempted');
+      assert.ok(elapsed < 1_500, `Expected bounded supplemental wait, took ${elapsed}ms`);
+      assert.ok(
+        resp.results.filter((r) => r.engine === 'wikipedia').length >= 2,
+        'Expected both Wikipedia search results in final response'
+      );
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});
+
+test('runMetasearch aborts promptly on caller signal without caching partial aborted state', async () => {
+  await withTempSearchProfile(async () => {
+    const origFetch = globalThis.fetch;
+    let fetchCount = 0;
+    const controller = new AbortController();
+
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      fetchCount++;
+      if (u.includes('/w/api.php') && u.includes('generator=search')) {
+        return jsonResponse({
+          query: {
+            pages: {
+              '9': {
+                pageid: 9,
+                title: 'Partial Before Abort',
+                index: 1,
+                extract: 'partial extract',
+                fullurl: 'https://en.wikipedia.org/wiki/Partial_Before_Abort',
+              },
+            },
+          },
+        });
+      }
+      if (u.includes('/api/rest_v1/page/summary/') || u.includes('/api/rest_v1/page/media-list/')) {
+        return abortableHangingFetch(input, init);
+      }
+      if (u.includes('wikidata.org')) {
+        return abortableHangingFetch(input, init);
+      }
+      return jsonResponse({ results: [], items: [], crates: [], hits: [] });
+    }) as unknown as typeof fetch;
+
+    const baseOptions = {
+      rawQuery: 'abort cache test query',
+      category: 'all' as const,
+      page: 1,
+      enginesParam: 'wikipedia',
+      deadlineMs: 6_000,
+    };
+    const abortTimer = setTimeout(() => controller.abort(new Error('test abort')), 60);
+
+    try {
+      const startedAt = Date.now();
+      const abortedResp = await runMetasearch({
+        ...baseOptions,
+        signal: controller.signal,
+      });
+      const elapsed = Date.now() - startedAt;
+      clearTimeout(abortTimer);
+
+      assert.ok(controller.signal.aborted, 'Signal should be aborted');
+      assert.ok(elapsed < 1_500, `Expected prompt abort exit, took ${elapsed}ms`);
+      assert.ok(
+        abortedResp.results.some((r) => r.title.includes('Partial Before Abort')),
+        'Expected partial core result to be returned from the aborted run'
+      );
+
+      const fetchCountBeforeFresh = fetchCount;
+      globalThis.fetch = (async (input: string | URL | Request) => {
+        const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        fetchCount++;
+        if (u.includes('/w/api.php') && u.includes('generator=search')) {
+          return jsonResponse({
+            query: {
+              pages: {
+                '10': {
+                  pageid: 10,
+                  title: 'Fresh After Abort',
+                  index: 1,
+                  extract: 'fresh extract',
+                  fullurl: 'https://en.wikipedia.org/wiki/Fresh_After_Abort',
+                },
+              },
+            },
+          });
+        }
+        return jsonResponse({ query: { pages: {} }, search: [] }, 404);
+      }) as unknown as typeof fetch;
+
+      const freshResp = await runMetasearch(baseOptions);
+      assert.ok(fetchCount > fetchCountBeforeFresh, 'Expected fresh query to hit fetch instead of aborted cache');
+      assert.ok(
+        freshResp.results.some((r) => r.title.includes('Fresh After Abort')),
+        'Expected fresh Wikipedia result after aborted run was not cached'
+      );
+      assert.ok(
+        !freshResp.results.some((r) => r.title.includes('Partial Before Abort')),
+        'Aborted partial results must not be served from cache'
+      );
+    } finally {
+      clearTimeout(abortTimer);
+      globalThis.fetch = origFetch;
+    }
+  });
+});
+
 
 

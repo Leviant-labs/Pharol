@@ -31,6 +31,7 @@ export async function GET(req: NextRequest) {
     region,
     acceptLanguage,
     policyOverrides: parsedOverrides.overrides,
+    signal: req.signal,
     ...requestProviderContext(req),
   });
 
