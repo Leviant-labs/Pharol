@@ -30,7 +30,7 @@ understood.
 
 | Path | What it is |
 |---|---|
-| `plugin.json` | Antigravity plugin manifest (`name: pharol`, v0.2.1, 3 suggested prompts) |
+| `plugin.json` | Antigravity plugin manifest (`name: pharol`, v0.2.2, 3 suggested prompts) |
 | `mcp_config.json` | Stdio MCP registration (`npx -y @leviant-labs/pharol-cli mcp`) |
 | `rules/AGENTS.md` | Always-on rule: use the 4 tools efficiently, prefer operators/open access, cite URLs, never leak keys |
 | `skills/pharol/SKILL.md` | Model skill: tool decision table, `!news from:today in:portugal` examples, policy flags, read/paper workflows, secret safety |
@@ -56,7 +56,7 @@ Requires Node `>=20.18.1`. Full flag/command reference: the CLI's own
 `README.md` (`packages/cli/README.md` in the repo; `pharol --help` in the
 terminal). License: **AGPL-3.0-or-later**.
 
-## One-command install (v0.2.1)
+## One-command install (v0.2.2)
 
 With the CLI installed, `pharol plugin install antigravity|claude|opencode|cursor`
 wires the bundled plugin (MCP registration + skill/rules where supported)
