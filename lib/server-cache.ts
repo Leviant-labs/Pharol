@@ -7,6 +7,11 @@ interface CacheEntry {
   expiresAt: number;
 }
 
+export interface GenericCacheEntry<T = unknown> {
+  value: T;
+  expiresAt: number;
+}
+
 export interface CooldownRecord {
   until: number;
   providerId: string;
@@ -44,6 +49,9 @@ export interface ParallelSessionState {
 
 export interface RuntimeGlobalStores {
   searchCache: Map<string, CacheEntry>;
+  newsCache: Map<string, GenericCacheEntry>;
+  readerCache: Map<string, GenericCacheEntry>;
+  inFlightRequests: Map<string, Promise<unknown>>;
   keylessCooldowns: Map<string, CooldownRecord>;
   keyedCooldowns: Map<string, CooldownRecord>;
   globalPacers: Map<string, PacerBucketState>;
@@ -61,6 +69,9 @@ export function getRuntimeStores(): RuntimeGlobalStores {
   if (!g[RUNTIME_STORES_GLOBAL_KEY]) {
     g[RUNTIME_STORES_GLOBAL_KEY] = {
       searchCache: new Map<string, CacheEntry>(),
+      newsCache: new Map<string, GenericCacheEntry>(),
+      readerCache: new Map<string, GenericCacheEntry>(),
+      inFlightRequests: new Map<string, Promise<unknown>>(),
       keylessCooldowns: new Map<string, CooldownRecord>(),
       keyedCooldowns: new Map<string, CooldownRecord>(),
       globalPacers: new Map<string, PacerBucketState>(),
@@ -68,6 +79,11 @@ export function getRuntimeStores(): RuntimeGlobalStores {
       ddgVqdCache: new Map<string, { vqd: string; updatedAt: number }>(),
       roundRobinCursors: new Map<string, number>(),
     };
+  } else {
+    const stores = g[RUNTIME_STORES_GLOBAL_KEY];
+    if (!stores.newsCache) stores.newsCache = new Map<string, GenericCacheEntry>();
+    if (!stores.readerCache) stores.readerCache = new Map<string, GenericCacheEntry>();
+    if (!stores.inFlightRequests) stores.inFlightRequests = new Map<string, Promise<unknown>>();
   }
   return g[RUNTIME_STORES_GLOBAL_KEY];
 }
@@ -189,9 +205,62 @@ export function setCachedSearchResponse(
   }
 }
 
+export function getCachedTtlValue<T>(
+  store: Map<string, GenericCacheEntry>,
+  key: string,
+  nowMs: number = Date.now()
+): T | null {
+  const entry = store.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= nowMs) {
+    store.delete(key);
+    return null;
+  }
+  store.delete(key);
+  store.set(key, entry);
+  return entry.value as T;
+}
+
+export function setCachedTtlValue<T>(
+  store: Map<string, GenericCacheEntry>,
+  key: string,
+  value: T,
+  ttlMs: number,
+  maxEntries: number = MAX_CACHE_ENTRIES,
+  nowMs: number = Date.now()
+): void {
+  if (store.has(key)) {
+    store.delete(key);
+  }
+  store.set(key, { value, expiresAt: nowMs + ttlMs });
+  while (store.size > maxEntries) {
+    const oldestKey = store.keys().next().value;
+    if (oldestKey === undefined) break;
+    store.delete(oldestKey);
+  }
+}
+
+export function runSingleFlight<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const { inFlightRequests } = getRuntimeStores();
+  const existing = inFlightRequests.get(key);
+  if (existing) {
+    return existing as Promise<T>;
+  }
+  const promise = fn().finally(() => {
+    if (inFlightRequests.get(key) === promise) {
+      inFlightRequests.delete(key);
+    }
+  });
+  inFlightRequests.set(key, promise);
+  return promise;
+}
+
 export function clearSearchCache(): void {
   const stores = getRuntimeStores();
   stores.searchCache.clear();
+  stores.newsCache.clear();
+  stores.readerCache.clear();
+  stores.inFlightRequests.clear();
   stores.keylessCooldowns.clear();
   stores.keyedCooldowns.clear();
   stores.globalPacers.clear();
