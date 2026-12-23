@@ -1,6 +1,6 @@
 # Pharol CLI
 
-Pharol CLI `0.2.3` is a standalone metasearch, reader, academic-paper and MCP
+Pharol CLI `0.3.0` is a standalone metasearch, reader, academic-paper and MCP
 client for Node.js `>=20.18.1`. It needs neither Next.js nor a running Pharol
 server. Keep npm optional dependencies enabled: `impit` ships a
 platform-native binary for the current OS. Setting
@@ -19,7 +19,7 @@ npm install -g @leviant-labs/pharol-cli
 # Or run the MCP server directly:
 # npx -y @leviant-labs/pharol-cli mcp
 # Or install from the GitHub Release tarball:
-# npm install -g https://github.com/Leviant-labs/Pharol/releases/download/v0.2.3/leviant-labs-pharol-cli-0.2.3.tgz
+# npm install -g https://github.com/Leviant-labs/Pharol/releases/download/v0.3.0/leviant-labs-pharol-cli-0.3.0.tgz
 
 pharol --version
 pharol search --json --engines duckduckgo,marginalia "public transport in Lisbon"

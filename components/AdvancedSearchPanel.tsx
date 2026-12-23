@@ -15,6 +15,7 @@ import {
 import { PROVIDER_MANIFEST } from '@/lib/providers/manifest';
 import { BANG_SHORTCUTS } from '@/lib/search-engine';
 import type { EngineHealth, TimeRange } from '@/lib/search-types';
+import { SilkTrack } from './SilkTrack';
 
 interface AdvancedSearchPanelProps {
   isOpen: boolean;
@@ -185,10 +186,10 @@ export function AdvancedSearchPanel({
             ? `${eng.label}: ${health.status} (${health.count} hits in ${health.durationMs}ms)`
             : `Toggle temporary override for ${eng.label}`
         }
-        className={`flex items-center justify-between gap-1.5 squircle-sm px-2.5 py-1.5 text-xs transition-colors ${
+        className={`silk-ctl silk-ctl-sm w-full justify-between gap-1.5 text-xs transition-colors ${
           active
-            ? 'pharol-glass-chip font-medium text-neutral-950 dark:text-white ring-1 ring-white/30'
-            : 'pharol-glass-inset text-neutral-500 dark:text-neutral-400 opacity-75'
+            ? 'silk-ctl-active font-medium text-white'
+            : 'opacity-75 text-[var(--ink-dim)]'
         }`}
       >
         <span className="truncate">{eng.label}</span>
@@ -199,9 +200,9 @@ export function AdvancedSearchPanel({
             (health.status === 'timeout' ||
               health.status === 'error' ||
               health.status === 'cooldown')
-              ? 'text-amber-600 dark:text-amber-400'
+              ? 'text-amber'
               : health && active && health.status === 'ok'
-              ? 'text-emerald-700 dark:text-emerald-400'
+              ? 'text-jade'
               : ''
           }`}
         >
@@ -212,18 +213,18 @@ export function AdvancedSearchPanel({
   };
 
   return (
-    <div className="relative squircle-xl pharol-liquid-glass pharol-liquid-iridescent p-5 transition-all mb-6">
-      <div className="flex items-center justify-between pb-3 border-b border-neutral-900/10 dark:border-white/[0.08]">
+    <div className="silk-card p-5 transition-all mb-6">
+      <div className="flex items-center justify-between pb-3">
         <div className="flex items-center gap-2">
-          <SlidersHorizontal className="h-4 w-4 text-neutral-600 dark:text-neutral-300" />
-          <h2 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+          <SlidersHorizontal className="h-4 w-4 text-[var(--ink-dim)]" />
+          <h2 className="text-xs font-semibold text-white">
             Search Syntax, !Bangs &amp; Ephemeral Engine Overrides
           </h2>
         </div>
         <button
           type="button"
           onClick={onClose}
-          className="squircle-xs pharol-glass-chip p-1 text-neutral-600 dark:text-neutral-200"
+          className="silk-ctl silk-ctl-icon text-[var(--ink-dim)]"
           aria-label="Close advanced search panel"
         >
           <X className="h-3.5 w-3.5" />
@@ -231,13 +232,13 @@ export function AdvancedSearchPanel({
       </div>
 
       {/* Clickable !Bang Shortcuts */}
-      <div className="pt-4 pb-4 border-b border-neutral-900/10 dark:border-white/[0.08] text-xs">
+      <div className="silk-hairline pt-4 pb-4 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-          <div className="font-medium text-neutral-900 dark:text-neutral-200 flex items-center gap-1.5">
-            <Zap className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-300" />
+          <div className="font-medium text-[var(--ink)] flex items-center gap-1.5">
+            <Zap className="h-3.5 w-3.5 text-amber" />
             <span>!Bang Quick Targets (inserts into search bar)</span>
           </div>
-          <span className="text-[0.75rem] text-neutral-500 dark:text-neutral-400">
+          <span className="silk-index">
             Click to insert or remove from query
           </span>
         </div>
@@ -250,10 +251,10 @@ export function AdvancedSearchPanel({
                 type="button"
                 onClick={() => insertBangIntoSearchBar(b.bang)}
                 title={b.description}
-                className={`inline-flex items-center gap-1.5 squircle-xs px-3 py-1 text-xs transition-colors ${
+                className={`silk-ctl silk-ctl-sm text-xs transition-colors ${
                   active
-                    ? 'pharol-liquid-btn font-medium'
-                    : 'pharol-glass-chip text-neutral-700 dark:text-neutral-200'
+                    ? 'silk-ctl-active font-medium'
+                    : ''
                 }`}
               >
                 <span className="font-mono font-semibold">{b.bang}</span>
@@ -264,12 +265,12 @@ export function AdvancedSearchPanel({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-4 text-xs">
+      <div className="silk-hairline grid grid-cols-1 md:grid-cols-3 gap-6 pt-4 text-xs">
         {/* Column 1: Domain & Time Range */}
         <div className="space-y-4">
           <div className="space-y-2.5">
-            <div className="font-medium text-neutral-900 dark:text-neutral-200 flex items-center gap-1.5">
-              <Globe className="h-3.5 w-3.5 text-neutral-500" />
+            <div className="font-medium text-[var(--ink)] flex items-center gap-1.5">
+              <Globe className="h-3.5 w-3.5 text-[var(--ink-faint)]" />
               <span>Domain Filter (site:)</span>
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -280,10 +281,10 @@ export function AdvancedSearchPanel({
                     key={site}
                     type="button"
                     onClick={() => setSiteFilter(active ? '' : site)}
-                    className={`squircle-xs px-3 py-1 text-xs font-mono transition-colors ${
+                    className={`silk-ctl silk-ctl-sm font-mono text-xs transition-colors ${
                       active
-                        ? 'pharol-liquid-btn font-medium'
-                        : 'pharol-glass-chip text-neutral-700 dark:text-neutral-200'
+                        ? 'silk-ctl-active font-medium'
+                        : ''
                     }`}
                   >
                     site:{site}
@@ -292,23 +293,25 @@ export function AdvancedSearchPanel({
               })}
             </div>
 
-            <div className="flex gap-1.5">
-              <input
-                type="text"
-                placeholder="Custom domain (e.g. bbc.com)"
-                value={customSite}
-                onChange={(e) => setCustomSite(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    if (customSite) {
-                      setSiteFilter(customSite.trim());
-                      setCustomSite('');
+            <div className="flex items-center gap-1.5">
+              <div className="silk-well flex flex-1 items-center px-3 py-1.5 focus-within:ring-1 focus-within:ring-sapphire/50">
+                <input
+                  type="text"
+                  placeholder="Custom domain (e.g. bbc.com)"
+                  value={customSite}
+                  onChange={(e) => setCustomSite(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      if (customSite) {
+                        setSiteFilter(customSite.trim());
+                        setCustomSite('');
+                      }
                     }
-                  }
-                }}
-                className="flex-1 squircle-sm pharol-glass-inset px-3 py-1.5 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-1 focus:ring-sky-400/25"
-              />
+                  }}
+                  className="silk-input text-xs"
+                />
+              </div>
               <button
                 type="button"
                 onClick={() => {
@@ -317,7 +320,7 @@ export function AdvancedSearchPanel({
                     setCustomSite('');
                   }
                 }}
-                className="squircle-sm pharol-glass-chip px-3.5 py-1.5 font-medium text-neutral-800 dark:text-neutral-100"
+                className="silk-ctl silk-ctl-sm font-medium"
               >
                 Set
               </button>
@@ -325,33 +328,31 @@ export function AdvancedSearchPanel({
           </div>
 
           <div className="space-y-2">
-            <div className="font-medium text-neutral-900 dark:text-neutral-200 flex items-center gap-1.5">
-              <Clock className="h-3.5 w-3.5 text-neutral-500" />
+            <div className="font-medium text-[var(--ink)] flex items-center gap-1.5">
+              <Clock className="h-3.5 w-3.5 text-[var(--ink-faint)]" />
               <span>Freshness / Time Range</span>
             </div>
-            <div className="flex flex-wrap gap-1.5">
+            <SilkTrack role="tablist" aria-label="Freshness / Time Range" className="flex-wrap">
               {timeRanges.map((tr) => (
                 <button
                   key={tr.id}
                   type="button"
+                  role="tab"
+                  aria-selected={timeRange === tr.id}
                   onClick={() => onChangeTimeRange(tr.id)}
-                  className={`squircle-xs px-3 py-1 text-xs transition-colors ${
-                    timeRange === tr.id
-                      ? 'pharol-liquid-btn font-medium'
-                      : 'pharol-glass-chip text-neutral-700 dark:text-neutral-200'
-                  }`}
+                  className="silk-track-item text-xs"
                 >
                   {tr.label}
                 </button>
               ))}
-            </div>
+            </SilkTrack>
           </div>
         </div>
 
         {/* Column 2: Filetypes & Match Operators */}
         <div className="space-y-3">
-          <div className="font-medium text-neutral-900 dark:text-neutral-200 flex items-center gap-1.5">
-            <FileText className="h-3.5 w-3.5 text-neutral-500" />
+          <div className="font-medium text-[var(--ink)] flex items-center gap-1.5">
+            <FileText className="h-3.5 w-3.5 text-[var(--ink-faint)]" />
             <span>Filetypes &amp; Match Operators</span>
           </div>
 
@@ -363,10 +364,10 @@ export function AdvancedSearchPanel({
                   key={ext}
                   type="button"
                   onClick={() => setFiletypeFilter(active ? '' : ext)}
-                  className={`squircle-xs px-3 py-1 text-xs font-mono transition-colors ${
+                  className={`silk-ctl silk-ctl-sm font-mono text-xs transition-colors ${
                     active
-                      ? 'pharol-liquid-btn font-medium'
-                      : 'pharol-glass-chip text-neutral-700 dark:text-neutral-200'
+                      ? 'silk-ctl-active font-medium'
+                      : ''
                   }`}
                 >
                   filetype:{ext}
@@ -379,37 +380,39 @@ export function AdvancedSearchPanel({
             <button
               type="button"
               onClick={addExactQuotes}
-              className="squircle-xs pharol-glass-chip px-3 py-1 text-xs text-neutral-700 dark:text-neutral-200"
+              className="silk-ctl silk-ctl-sm text-xs"
             >
               Exact Match (&quot;phrase&quot;)
             </button>
             <button
               type="button"
               onClick={() => appendSyntax('intitle:')}
-              className="squircle-xs pharol-glass-chip px-3 py-1 text-xs font-mono text-neutral-700 dark:text-neutral-200"
+              className="silk-ctl silk-ctl-sm font-mono text-xs"
             >
               intitle:
             </button>
           </div>
 
-          <div className="flex gap-1.5 pt-1">
-            <input
-              type="text"
-              placeholder="Exclude term (e.g. ads)"
-              value={excludeTerm}
-              onChange={(e) => setExcludeTerm(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  addExclusion(excludeTerm);
-                }
-              }}
-              className="flex-1 squircle-sm pharol-glass-inset px-3 py-1.5 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-1 focus:ring-sky-400/25"
-            />
+          <div className="flex items-center gap-1.5 pt-1">
+            <div className="silk-well flex flex-1 items-center px-3 py-1.5 focus-within:ring-1 focus-within:ring-sapphire/50">
+              <input
+                type="text"
+                placeholder="Exclude term (e.g. ads)"
+                value={excludeTerm}
+                onChange={(e) => setExcludeTerm(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addExclusion(excludeTerm);
+                  }
+                }}
+                className="silk-input text-xs"
+              />
+            </div>
             <button
               type="button"
               onClick={() => addExclusion(excludeTerm)}
-              className="squircle-sm pharol-glass-chip px-3.5 py-1.5 font-medium text-neutral-800 dark:text-neutral-100"
+              className="silk-ctl silk-ctl-sm font-medium"
             >
               Exclude
             </button>
@@ -419,24 +422,22 @@ export function AdvancedSearchPanel({
         {/* Column 3: Ephemeral Engine Overrides + Profile Persistence */}
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <div className="font-medium text-neutral-900 dark:text-neutral-200 flex items-center gap-1.5">
-              <SlidersHorizontal className="h-3.5 w-3.5 text-neutral-500" />
+            <div className="font-medium text-[var(--ink)] flex items-center gap-1.5">
+              <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--ink-faint)]" />
               <span>Upstream Sources</span>
             </div>
             <span
               className={`text-[0.6875rem] font-mono ${
-                isOverrideActive
-                  ? 'text-amber-600 dark:text-amber-400'
-                  : 'text-neutral-500 dark:text-neutral-400'
+                isOverrideActive ? 'text-amber' : 'text-[var(--ink-faint)]'
               }`}
             >
               {isOverrideActive ? 'Temporary override' : 'Profile default'}
             </span>
           </div>
 
-          <div className="space-y-3 max-h-[260px] overflow-y-auto optical-scroll pr-1">
+          <div className="space-y-3 max-h-[260px] overflow-y-auto pr-1">
             <div>
-              <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-neutral-400 mb-1.5">
+              <div className="silk-index mb-1.5">
                 Core Web &amp; Reference
               </div>
               <div className="grid grid-cols-2 gap-1.5">
@@ -445,7 +446,7 @@ export function AdvancedSearchPanel({
             </div>
 
             <div>
-              <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-neutral-400 mb-1.5">
+              <div className="silk-index mb-1.5">
                 Developer, Docs &amp; Packages
               </div>
               <div className="grid grid-cols-2 gap-1.5">
@@ -454,7 +455,7 @@ export function AdvancedSearchPanel({
             </div>
 
             <div>
-              <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-neutral-400 mb-1.5">
+              <div className="silk-index mb-1.5">
                 Academic &amp; Data Repositories
               </div>
               <div className="grid grid-cols-2 gap-1.5">
@@ -463,7 +464,7 @@ export function AdvancedSearchPanel({
             </div>
 
             <div>
-              <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-neutral-400 mb-1.5">
+              <div className="silk-index mb-1.5">
                 Keyless AI &amp; MCP Pools
               </div>
               <div className="grid grid-cols-2 gap-1.5">
@@ -478,7 +479,7 @@ export function AdvancedSearchPanel({
                 <button
                   type="button"
                   onClick={onResetEphemeralEngines}
-                  className="flex-1 inline-flex items-center justify-center gap-1 squircle-xs pharol-glass-chip py-1.5 px-2.5 text-[0.75rem] text-neutral-700 dark:text-neutral-200"
+                  className="silk-ctl silk-ctl-sm flex-1 text-[0.75rem]"
                 >
                   <RotateCcw className="h-3 w-3" />
                   <span>Reset</span>
@@ -487,7 +488,7 @@ export function AdvancedSearchPanel({
                   type="button"
                   disabled={savingDefault}
                   onClick={handleSaveDefault}
-                  className="flex-1 inline-flex items-center justify-center gap-1 squircle-xs pharol-glass-chip py-1.5 px-2.5 text-[0.75rem] text-neutral-900 dark:text-white disabled:opacity-50"
+                  className="silk-ctl silk-ctl-sm flex-1 text-[0.75rem] font-medium disabled:opacity-50"
                 >
                   <Save className="h-3 w-3" />
                   <span>{savingDefault ? 'Saving…' : 'Save as default'}</span>
@@ -498,7 +499,7 @@ export function AdvancedSearchPanel({
             <button
               type="button"
               onClick={onApplyAndSearch}
-              className="w-full flex items-center justify-center gap-2 squircle-sm pharol-liquid-btn py-2 text-xs font-medium"
+              className="silk-ctl silk-ctl-md silk-tint-sapphire w-full text-xs font-medium"
             >
               <Search className="h-3.5 w-3.5" />
               <span>Apply Filters &amp; Search</span>

@@ -42,7 +42,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       suppressHydrationWarning
     >
       <head>
-        <meta name="color-scheme" content="dark light" />
+        <meta name="color-scheme" content="dark" />
         <link
           rel="search"
           type="application/opensearchdescription+xml"
@@ -51,7 +51,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         />
       </head>
       <body
-        className="min-h-screen font-sans pharol-canvas text-neutral-900 dark:text-[#eef3f8] antialiased transition-colors duration-150"
+        className="min-h-screen font-sans silk-canvas antialiased"
         suppressHydrationWarning
       >
         {children}

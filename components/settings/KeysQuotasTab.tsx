@@ -8,7 +8,6 @@ import {
 } from '@/lib/providers/manifest';
 import { sanitizeTrustedBaseUrl } from '@/lib/search-engine';
 import type { ProviderKeyStatus, UserProviderConfig } from '@/lib/search-types';
-import { OpticalAperture } from '../OpticalGlassPane';
 
 export interface LiveCooldownSummary {
   providerId: string;
@@ -163,19 +162,19 @@ export function KeysQuotasTab({
   return (
     <div className="space-y-5">
       {/* Live Cookie Byte Budget & Active Cooldown Telemetry */}
-      <OpticalAperture density="display" className="p-4 space-y-3">
+      <div className="silk-well p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-            <KeyRound className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--ink)]">
+            <KeyRound className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
             <span>Encrypted HttpOnly Key Budget</span>
           </div>
           <span
             className={`font-mono text-xs tabular-nums ${
               isOverCap
-                ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                ? 'text-[var(--accent-alert)] font-semibold'
                 : isNearCap
-                ? 'text-amber-600 dark:text-amber-400'
-                : 'text-neutral-600 dark:text-neutral-300'
+                ? 'text-[var(--accent-warm)]'
+                : 'text-[var(--ink-dim)]'
             }`}
           >
             {cookieBytes.usedBytes} B saved
@@ -183,29 +182,29 @@ export function KeysQuotasTab({
           </span>
         </div>
 
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-900/10 dark:bg-white/[0.08]">
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
           <div
-            className={`h-full transition-all duration-300 ${
+            className={`h-full transition-colors duration-300 ${
               isOverCap
-                ? 'bg-rose-500'
+                ? 'bg-[var(--accent-alert)]'
                 : isNearCap
-                ? 'bg-amber-400'
-                : 'bg-sky-500/80'
+                ? 'bg-[var(--accent-warm)]'
+                : 'bg-[var(--accent-primary)]/80'
             }`}
             style={{ width: `${usagePct}%` }}
           />
         </div>
 
-        <p className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
+        <p className="text-xs leading-relaxed text-[var(--ink-dim)]">
           Keys are encrypted with AES-256-GCM in an HttpOnly cookie (8h TTL) and only used after keyless tiers hit cooldown or under keyed strategies.
         </p>
 
         {vaultActive && (
-          <div className="squircle-sm pharol-glass-inset px-3 py-2.5 space-y-1">
-            <p className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+          <div className="silk-well px-3 py-2.5 space-y-1">
+            <p className="text-xs font-semibold text-[var(--ink)]">
               {'Shared Engine Vault · synced with CLI & MCP'}
             </p>
-            <p className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
+            <p className="text-xs leading-relaxed text-[var(--ink-dim)]">
               Keys saved here on this machine are shared with the Pharol CLI and MCP server.
               On Windows, NTFS user profile ACLs govern who can access the vault files.
             </p>
@@ -213,13 +212,13 @@ export function KeysQuotasTab({
         )}
 
         {/* Live Cooldowns */}
-        <div className="pt-2 border-t border-neutral-900/10 dark:border-white/[0.07]">
-          <div className="flex items-center gap-1.5 text-[0.75rem] font-medium text-neutral-700 dark:text-neutral-200 mb-1.5">
-            <Activity className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+        <div className="pt-2 border-white/[0.07]">
+          <div className="flex items-center gap-1.5 text-[0.75rem] font-medium text-[var(--ink)] mb-1.5">
+            <Activity className="h-3.5 w-3.5 text-[var(--accent-signal)]" />
             <span>Live Split Cooldown Ledger</span>
           </div>
           {liveCooldowns.length === 0 ? (
-            <p className="font-mono text-[0.75rem] text-neutral-500 dark:text-neutral-400">
+            <p className="font-mono text-[0.75rem] text-[var(--ink-faint)]">
               All keyless &amp; keyed buckets clear (0 active cooldowns).
             </p>
           ) : (
@@ -227,12 +226,12 @@ export function KeysQuotasTab({
               {liveCooldowns.map((cd, i) => (
                 <div
                   key={`${cd.providerId}-${cd.tier}-${i}`}
-                  className="flex items-center justify-between squircle-xs pharol-glass-inset px-2.5 py-1.5"
+                  className="flex items-center justify-between silk-well px-2.5 py-1.5"
                 >
-                  <span className="truncate text-neutral-800 dark:text-neutral-200">
-                    {cd.providerId} <span className="text-neutral-500">({cd.tier})</span>
+                  <span className="truncate text-[var(--ink)]">
+                    {cd.providerId} <span className="text-[var(--ink-faint)]">({cd.tier})</span>
                   </span>
-                  <span className="text-amber-600 dark:text-amber-400 tabular-nums shrink-0 ml-2">
+                  <span className="text-[var(--accent-warm)] tabular-nums shrink-0 ml-2">
                     {formatRemaining(cd.retryAt)}
                     {cd.remainingUsd !== undefined ? ` · $${cd.remainingUsd.toFixed(3)}` : ''}
                   </span>
@@ -241,19 +240,19 @@ export function KeysQuotasTab({
             </div>
           )}
         </div>
-      </OpticalAperture>
+      </div>
 
       {/* Dynamic Manifest-Derived User Keys Form */}
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+          <h2 className="text-xs font-semibold text-[var(--ink)]">
             Optional Tier-2 &amp; Quota Keys ({keyFields.length} providers)
           </h2>
           <button
             type="button"
             onClick={() => setShowSecrets(!showSecrets)}
             aria-label={showSecrets ? 'Hide entered keys' : 'Show entered keys'}
-            className="inline-flex items-center gap-1.5 squircle-xs pharol-glass-chip px-3 py-1 text-xs text-neutral-700 dark:text-neutral-200"
+            className="inline-flex items-center gap-1.5 silk-ctl silk-ctl-sm text-xs text-[var(--ink)]"
           >
             {showSecrets ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
             <span>{showSecrets ? 'Hide' : 'Reveal'}</span>
@@ -268,15 +267,15 @@ export function KeysQuotasTab({
               const hintId = `hint-${field}`;
               const envActive = Boolean(envKeysActive[spec.id]);
               return (
-                <div key={field} className="squircle-md pharol-glass-inset p-3 space-y-1.5">
+                <div key={field} className="silk-well p-3 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <label
                       htmlFor={`key-${field}`}
-                      className="font-medium text-xs text-neutral-900 dark:text-neutral-100"
+                      className="font-medium text-xs text-[var(--ink)]"
                     >
                       {spec.label}
                     </label>
-                    <span className="font-mono text-[0.6875rem] text-neutral-500 dark:text-neutral-400">
+                    <span className="font-mono text-[0.6875rem] text-[var(--ink-faint)]">
                       {sourceLabelFor(field, isConfigured, envActive, Boolean(spec.rateMeta.keyless))}
                     </span>
                   </div>
@@ -294,10 +293,10 @@ export function KeysQuotasTab({
                       setDraft((previous) => ({ ...previous, [field]: event.target.value }))
                     }
                     placeholder={isConfigured ? 'Saved · enter a replacement' : `Enter ${spec.label} key…`}
-                    className="w-full squircle-sm pharol-glass-inset px-3 py-2 text-xs font-mono text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-1 focus:ring-sky-400/30"
+                    className="w-full silk-well silk-input rounded-full px-3 py-2 [color-scheme:dark] text-xs font-mono text-[var(--ink)]"
                   />
 
-                  <p id={hintId} className="text-[0.6875rem] text-neutral-500 dark:text-neutral-400 leading-snug">
+                  <p id={hintId} className="text-[0.6875rem] text-[var(--ink-faint)] leading-snug">
                     {spec.rateMeta.keyless || spec.rateMeta.keyed || 'Optional provider credential'}
                     {spec.rateMeta.keyed && spec.rateMeta.keyless ? ` · Keyed: ${spec.rateMeta.keyed}` : ''}
                   </p>
@@ -308,7 +307,7 @@ export function KeysQuotasTab({
                         href="https://openalex.org/settings/api"
                         target="_blank"
                         rel="noreferrer"
-                        className="text-[0.6875rem] underline text-neutral-600 dark:text-neutral-300"
+                        className="text-[0.6875rem] underline text-[var(--ink-dim)]"
                       >
                         Get a free OpenAlex key
                       </a>
@@ -317,7 +316,7 @@ export function KeysQuotasTab({
                       <button
                         type="button"
                         onClick={() => void save({ [field]: null })}
-                        className="text-[0.6875rem] underline text-neutral-600 hover:text-neutral-900 dark:text-neutral-300 dark:hover:text-white"
+                        className="text-[0.6875rem] underline text-[var(--ink-dim)] hover:text-[var(--ink)]"
                       >
                         Remove saved key
                       </button>
@@ -329,15 +328,15 @@ export function KeysQuotasTab({
           </div>
 
           {openDeepWikiSpec && (
-            <div className="squircle-md pharol-glass-inset p-3 space-y-1.5">
+            <div className="silk-well p-3 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="opendeepwiki-url-input"
-                  className="font-medium text-xs text-neutral-900 dark:text-neutral-100"
+                  className="font-medium text-xs text-[var(--ink)]"
                 >
                   Trusted OpenDeepWiki Endpoint
                 </label>
-                <span className="font-mono text-[0.6875rem] text-neutral-500 dark:text-neutral-400">
+                <span className="font-mono text-[0.6875rem] text-[var(--ink-faint)]">
                   {sourceLabelFor(
                     'openDeepWikiUrl',
                     Boolean(configured.openDeepWikiUrl),
@@ -360,16 +359,16 @@ export function KeysQuotasTab({
                     ? 'Saved · enter a replacement'
                     : 'https://your-trusted-instance.example'
                 }
-                className="w-full squircle-sm pharol-glass-inset px-3 py-2 text-xs font-mono text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-1 focus:ring-sky-400/30"
+                className="w-full silk-well silk-input rounded-full px-3 py-2 [color-scheme:dark] text-xs font-mono text-[var(--ink)]"
               />
-              <p id="hint-opendeepwiki" className="text-[0.6875rem] text-neutral-500 dark:text-neutral-400">
+              <p id="hint-opendeepwiki" className="text-[0.6875rem] text-[var(--ink-faint)]">
                 Only point at a self-hosted or explicitly trusted OpenDeepWiki URL.
               </p>
               {configured.openDeepWikiUrl && (
                 <button
                   type="button"
                   onClick={() => void save({ openDeepWikiUrl: null })}
-                  className="text-[0.6875rem] underline text-neutral-600 dark:text-neutral-300"
+                  className="text-[0.6875rem] underline text-[var(--ink-dim)]"
                 >
                   Remove endpoint
                 </button>
@@ -381,14 +380,14 @@ export function KeysQuotasTab({
             <button
               type="submit"
               disabled={isOverCap}
-              className="flex-1 squircle-sm pharol-liquid-btn py-2 px-4 text-xs font-medium disabled:opacity-50"
+              className="flex-1 silk-ctl silk-ctl-sm silk-tint-sapphire px-4 text-xs font-medium disabled:opacity-50"
             >
               {busy ? 'Saving…' : 'Save keys securely'}
             </button>
             <button
               type="button"
               onClick={() => void save({}, true)}
-              className="squircle-sm pharol-glass-chip px-4 py-2 text-xs text-neutral-700 dark:text-neutral-200"
+              className="silk-ctl silk-ctl-sm text-xs text-[var(--ink)]"
             >
               Remove all keys
             </button>
@@ -398,22 +397,22 @@ export function KeysQuotasTab({
         {errorMsg && (
           <p
             role="alert"
-            className="flex items-center gap-2 squircle-sm border border-amber-500/40 px-3 py-2.5 text-xs text-amber-700 dark:text-amber-300"
+            className="flex items-center gap-2 silk-well px-3 py-2.5 text-xs text-[var(--accent-warm)]"
           >
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             <span>{errorMsg}</span>
           </p>
         )}
         {savedMsg && (
-          <p role="status" className="squircle-sm pharol-glass-inset px-3 py-2.5 text-xs text-emerald-700 dark:text-emerald-300">
+          <p role="status" className="silk-well silk-input rounded-full px-3 py-2.5 [color-scheme:dark] text-xs text-[var(--accent-signal)]">
             {savedMsg}
           </p>
         )}
       </form>
 
       {/* Server Environment Summary */}
-      <div className="pt-2 border-t border-neutral-900/10 dark:border-white/[0.08] space-y-2">
-        <div className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+      <div className="pt-2 border-white/[0.08] space-y-2">
+        <div className="text-xs font-semibold text-[var(--ink)]">
           Server Environment Status (.env)
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
@@ -422,14 +421,14 @@ export function KeysQuotasTab({
             return (
               <div
                 key={id}
-                className="flex items-center justify-between gap-2 squircle-xs pharol-glass-inset px-2.5 py-1.5 text-[0.75rem]"
+                className="flex items-center justify-between gap-2 silk-well px-2.5 py-1.5 text-[0.75rem]"
               >
-                <span className="font-mono truncate text-neutral-600 dark:text-neutral-300">
+                <span className="font-mono truncate text-[var(--ink-dim)]">
                   {envName}
                 </span>
                 <span
                   className={`font-mono shrink-0 ${
-                    active ? 'text-emerald-700 dark:text-emerald-400' : 'text-neutral-400'
+                    active ? 'text-[var(--accent-signal)]' : 'text-[var(--ink-faint)]'
                   }`}
                 >
                   {active ? 'Active' : 'Keyless'}

@@ -29,8 +29,9 @@ export function ImagesPageView({
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   return (
-    <div className="mx-auto max-w-7xl px-5 py-7 sm:px-8">
-      <div className="mb-7">
+    <div className="silk-shell py-7">
+      <div className="mb-7 space-y-3">
+        <div className="silk-index">01 / Images</div>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -38,23 +39,21 @@ export function ImagesPageView({
           }}
           className="flex items-center gap-2.5 max-w-4xl"
         >
-          <div className="relative flex-1">
-            <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-neutral-400">
-              <Search className="h-4 w-4" />
-            </div>
+          <div className="silk-card silk-dock flex flex-1 items-center gap-2 px-4 py-1.5">
+            <Search className="h-4 w-4 shrink-0 text-[var(--ink-dim)]" />
             <input
               type="text"
               value={query}
               onChange={(e) => onUpdateQuery(e.target.value)}
               placeholder="Search Openverse & Wikimedia Commons images..."
               aria-label="Search images"
-              className="w-full squircle-md pharol-liquid-dock py-2 pl-10 pr-14 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-white/50 focus:outline-none focus:ring-2 focus:ring-sky-500/20 dark:text-neutral-100 dark:placeholder:text-neutral-400 transition-colors"
+              className="silk-input py-2 text-sm"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => onUpdateQuery('')}
-                className="absolute inset-y-0 right-0 flex items-center pr-3.5 text-xs text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200"
+                className="shrink-0 text-xs text-[var(--ink-dim)] hover:text-[var(--ink)]"
               >
                 Clear
               </button>
@@ -62,7 +61,7 @@ export function ImagesPageView({
           </div>
           <button
             type="submit"
-            className="squircle-md pharol-liquid-btn px-5 py-2 text-sm font-medium shrink-0 whitespace-nowrap"
+            className="silk-ctl silk-ctl-md silk-tint-sapphire text-[var(--ink)] shrink-0 whitespace-nowrap"
           >
             Search Images
           </button>
@@ -72,72 +71,67 @@ export function ImagesPageView({
       {loading ? (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 py-4">
           {Array.from({ length: 12 }).map((_, n) => (
-            <div
-              key={n}
-              className="aspect-square rounded-2xl pharol-liquid-glass animate-pulse"
-            />
+            <div key={n} className="silk-card silk-card-sm aspect-square animate-pulse" />
           ))}
         </div>
       ) : images.length > 0 ? (
         <>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
-          {images.map((img) => {
-            const broken = failedImages[img.id];
-            return (
-              <button
-                key={img.id}
-                type="button"
-                onClick={() => setSelectedImage(img)}
-                className="group relative overflow-hidden rounded-2xl border border-white/60 bg-white/30 dark:border-white/[0.08] dark:bg-white/5 shadow-md aspect-square text-left"
-              >
-                {!broken ? (
-                  <img
-                    src={img.thumbnail || img.url}
-                    alt={img.title}
-                    referrerPolicy="no-referrer"
-                    loading="lazy"
-                    onError={() => setFailedImages((prev) => ({ ...prev, [img.id]: true }))}
-                    className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
-                  />
-                ) : (
-                  <div className="flex h-full w-full flex-col items-center justify-center p-2 text-neutral-400">
-                    <ImageIcon className="h-6 w-6 mb-1" />
-                    <span className="text-[11px] line-clamp-2 text-center">{img.title}</span>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-3">
+            {images.map((img) => {
+              const broken = failedImages[img.id];
+              return (
+                <button
+                  key={img.id}
+                  type="button"
+                  onClick={() => setSelectedImage(img)}
+                  className="silk-card silk-card-sm group relative overflow-hidden aspect-square text-left"
+                >
+                  {!broken ? (
+                    <img
+                      src={img.thumbnail || img.url}
+                      alt={img.title}
+                      referrerPolicy="no-referrer"
+                      loading="lazy"
+                      onError={() => setFailedImages((prev) => ({ ...prev, [img.id]: true }))}
+                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full flex-col items-center justify-center p-2 text-[var(--ink-dim)]">
+                      <ImageIcon className="h-6 w-6 mb-1" />
+                      <span className="text-[11px] line-clamp-2 text-center">{img.title}</span>
+                    </div>
+                  )}
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity p-3 flex flex-col justify-end">
+                    <p className="text-[11px] font-medium text-[var(--ink)] line-clamp-1">{img.title}</p>
+                    <div className="flex items-center justify-between silk-url text-[10px] text-[var(--ink-dim)] mt-0.5">
+                      <span className="truncate text-[var(--accent-primary)]">{img.displayedUrl}</span>
+                      {img.imageWidth && img.imageHeight && (
+                        <span className="shrink-0 ml-2">
+                          {img.imageWidth}×{img.imageHeight}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                )}
-                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity p-2.5 flex flex-col justify-end">
-                  <p className="text-[11px] font-medium text-white line-clamp-1">
-                    {img.title}
-                  </p>
-                  <div className="flex items-center justify-between text-[10px] text-neutral-300 font-mono mt-0.5">
-                    <span className="truncate">{img.displayedUrl}</span>
-                    {img.imageWidth && img.imageHeight && (
-                      <span className="tabular-nums shrink-0 ml-1">
-                        {img.imageWidth}×{img.imageHeight}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-        {hasMore && (
-          <div className="pt-6 pb-2 flex justify-center">
-            <button
-              type="button"
-              onClick={onLoadMore}
-              disabled={loadingMore}
-              className="inline-flex items-center gap-2 squircle-sm pharol-glass-chip px-5 py-2.5 text-xs font-medium text-neutral-800 disabled:opacity-60 dark:text-neutral-100"
-            >
-              <ChevronDown className="h-3.5 w-3.5" />
-              <span>{loadingMore ? 'Loading more images...' : 'Load More Images'}</span>
-            </button>
+                </button>
+              );
+            })}
           </div>
-        )}
-      </>
+          {hasMore && (
+            <div className="pt-6 pb-2 flex justify-center">
+              <button
+                type="button"
+                onClick={onLoadMore}
+                disabled={loadingMore}
+                className="silk-ctl silk-ctl-md inline-flex items-center gap-2 text-[var(--ink)] disabled:opacity-60"
+              >
+                <ChevronDown className="h-3.5 w-3.5" />
+                <span>{loadingMore ? 'Loading more images...' : 'Load More Images'}</span>
+              </button>
+            </div>
+          )}
+        </>
       ) : (
-        <div className="squircle-xl pharol-liquid-glass p-12 text-center text-xs text-neutral-500 dark:text-neutral-400">
+        <div className="silk-card silk-card-lg p-12 text-center text-sm text-[var(--ink-dim)]">
           No images found. Search for a topic to browse Openverse &amp; Wikimedia repositories.
         </div>
       )}
@@ -146,62 +140,60 @@ export function ImagesPageView({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 dark:bg-black/75 backdrop-blur-xl p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xl p-4"
         >
-          <div className="relative max-w-4xl w-full squircle-xl pharol-reader-glass pharol-liquid-iridescent overflow-hidden flex flex-col md:flex-row">
+          <div className="silk-card silk-card-lg relative max-w-4xl w-full overflow-hidden flex flex-col md:flex-row">
             <button
               onClick={() => setSelectedImage(null)}
-              className="absolute top-3 right-3 z-10 squircle-xs pharol-glass-chip p-1.5 text-neutral-800 dark:text-white"
+              className="silk-ctl silk-ctl-icon absolute top-3 right-3 z-10 text-[var(--ink)]"
               aria-label="Close image preview"
             >
               <X className="h-4 w-4" />
             </button>
 
-            <div className="flex-1 bg-black/75 flex items-center justify-center p-4 min-h-[320px] max-h-[70vh]">
+            <div className="flex-1 bg-black/60 flex items-center justify-center p-4 min-h-[320px] max-h-[70vh]">
               <img
                 src={selectedImage.thumbnail || selectedImage.url}
                 alt={selectedImage.title}
                 referrerPolicy="no-referrer"
-                className="max-h-full max-w-full object-contain rounded-xl"
+                className="max-h-full max-w-full object-contain rounded-2xl"
               />
             </div>
 
-            <div className="w-full md:w-80 p-5 flex flex-col justify-between border-t md:border-t-0 md:border-l border-neutral-900/10 dark:border-white/[0.08] text-left text-xs">
+            <div className="w-full md:w-80 p-5 flex flex-col justify-between silk-hairline md:border-t-0 md:border-l md:border-l-white/[0.07] text-left text-xs">
               <div className="space-y-3">
-                <div className="text-[11px] text-neutral-500 dark:text-neutral-400 font-medium">Image Details</div>
-                <h3 className="text-sm font-semibold text-neutral-950 dark:text-white leading-snug">
+                <div className="silk-index">02 / Image Details</div>
+                <h3 className="text-sm font-semibold text-[var(--ink)] leading-snug">
                   {selectedImage.title}
                 </h3>
-                <p className="text-neutral-600 dark:text-neutral-300 leading-relaxed text-xs">
-                  {selectedImage.snippet}
-                </p>
+                <p className="text-[var(--ink-dim)] leading-relaxed text-xs">{selectedImage.snippet}</p>
 
-                <div className="space-y-2 pt-3 border-t border-neutral-900/10 dark:border-white/[0.08] text-neutral-500 dark:text-neutral-400">
+                <div className="space-y-2 pt-3 silk-hairline text-[var(--ink-dim)]">
                   <div className="flex justify-between">
                     <span>Source</span>
-                    <span className="font-mono text-neutral-900 dark:text-neutral-100">{selectedImage.engine}</span>
+                    <span className="silk-url text-[var(--accent-warm)]">{selectedImage.engine}</span>
                   </div>
                   {selectedImage.imageWidth && selectedImage.imageHeight && (
                     <div className="flex justify-between">
                       <span>Dimensions</span>
-                      <span className="font-mono tabular-nums text-neutral-900 dark:text-neutral-100">
+                      <span className="silk-url text-[var(--ink)]">
                         {selectedImage.imageWidth} × {selectedImage.imageHeight}
                       </span>
                     </div>
                   )}
                   <div className="flex justify-between">
                     <span>Host</span>
-                    <span className="truncate max-w-[150px] text-neutral-900 dark:text-neutral-100">{selectedImage.displayedUrl}</span>
+                    <span className="silk-url truncate max-w-[150px] text-[var(--accent-primary)]">{selectedImage.displayedUrl}</span>
                   </div>
                 </div>
               </div>
 
-              <div className="pt-4 mt-4 border-t border-neutral-900/10 dark:border-white/[0.08]">
+              <div className="pt-4 mt-4 silk-hairline">
                 <a
                   href={selectedImage.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full flex items-center justify-center gap-1.5 squircle-sm pharol-liquid-btn py-2 text-xs font-medium"
+                  className="silk-ctl silk-ctl-md silk-tint-sapphire w-full flex items-center justify-center gap-1.5 text-[var(--ink)]"
                 >
                   <span>Visit Source</span>
                   <ExternalLink className="h-3.5 w-3.5" />
