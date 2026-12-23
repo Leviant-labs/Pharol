@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Newspaper, RefreshCw, ArrowUpRight, BookOpen } from 'lucide-react';
 import { NewsAccessFilter, SearchRegion, SearchResult } from '@/lib/search-types';
 import { filterNewsByAccess } from '@/lib/search-engine';
-import { OpticalGlassPane, OpticalAperture } from './OpticalGlassPane';
+import { SilkTrack } from './SilkTrack';
 
 interface NewsWidgetProps {
   region?: SearchRegion;
@@ -70,13 +70,16 @@ export function NewsWidget({ region = 'auto', onSearchQuery, onReadArticle }: Ne
   const leadHeadline = filteredNews[0];
   const secondaryHeadlines = filteredNews.slice(1, 4);
 
+  const titleCls = 'text-left font-semibold text-[var(--ink)] hover:underline line-clamp-2 leading-snug';
+  const iconLink = 'silk-ctl silk-ctl-icon !h-8 !w-8 shrink-0 text-[var(--ink-dim)] opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity';
+
   return (
-    <OpticalGlassPane className="h-full p-6 transition-colors" contentClassName="h-full flex flex-col">
+    <section className="silk-card silk-card-lg h-full p-6 flex flex-col">
       <div className="pb-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-            <Newspaper className="h-4 w-4 text-neutral-500 dark:text-neutral-400" />
-            <span>Headlines</span>
+          <div className="flex items-center gap-2">
+            <Newspaper className="h-4 w-4 text-[var(--ink-dim)]" />
+            <span className="silk-index">02 / Headlines</span>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -88,13 +91,13 @@ export function NewsWidget({ region = 'auto', onSearchQuery, onReadArticle }: Ne
                 )
               }
               title="Cycle source filter: Free (no paywalls) / Open Wire Only / All"
-              className="squircle-xs pharol-glass-chip px-2.5 py-1 text-xs font-mono text-neutral-700 hover:text-neutral-950 dark:text-neutral-200 dark:hover:text-white"
+              className="silk-ctl silk-ctl-sm font-mono text-[var(--ink)]"
             >
               {accessMode === 'open-wire' ? 'Wire' : accessMode === 'free' ? 'Free' : 'All'}
             </button>
             <button
               onClick={() => fetchNews(topic)}
-              className="text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 p-1"
+              className="silk-ctl silk-ctl-icon text-[var(--ink-dim)]"
               aria-label="Refresh headlines"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -102,32 +105,29 @@ export function NewsWidget({ region = 'auto', onSearchQuery, onReadArticle }: Ne
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <SilkTrack className="max-w-full overflow-x-auto" role="tablist" aria-label="Headline topic">
           {topics.map((t) => (
             <button
               key={t.id}
+              role="tab"
+              aria-selected={topic === t.id ? 'true' : 'false'}
               onClick={() => setTopic(t.id)}
-              className={`squircle-xs px-3 py-1 text-[0.8125rem] font-medium transition-colors whitespace-nowrap ${
-                topic === t.id
-                  ? 'optical-nav-pill-active text-neutral-950 dark:text-white'
-                  : 'text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white'
-              }`}
+              className="silk-track-item"
             >
               {t.label}
             </button>
           ))}
-        </div>
+        </SilkTrack>
       </div>
 
       <div className="flex-1 space-y-3.5">
         {loading && news.length === 0 ? (
-          <OpticalAperture density="text" className="py-10 text-center text-sm text-neutral-400">
+          <div className="silk-well py-10 text-center text-sm text-[var(--ink-dim)]">
             Loading headlines...
-          </OpticalAperture>
+          </div>
         ) : leadHeadline ? (
           <>
-            {/* Carved optical aperture for the lead headline */}
-            <OpticalAperture density="text" className="p-4">
+            <div className="silk-well p-4">
               {(() => {
                 const item = leadHeadline;
                 const hasThumb = Boolean(item.thumbnail) && !failedImages[item.id];
@@ -139,10 +139,10 @@ export function NewsWidget({ region = 'auto', onSearchQuery, onReadArticle }: Ne
                         alt=""
                         referrerPolicy="no-referrer"
                         onError={() => setFailedImages((prev) => ({ ...prev, [item.id]: true }))}
-                        className="h-14 w-14 shrink-0 rounded-xl object-cover border border-neutral-200/70 dark:border-white/10 bg-neutral-100 dark:bg-[#040507] mt-0.5"
+                        className="h-14 w-14 shrink-0 rounded-2xl object-cover mt-0.5"
                       />
                     ) : (
-                      <div className="h-14 w-14 shrink-0 rounded-xl border border-neutral-200/70 dark:border-white/10 bg-neutral-100 dark:bg-white/[0.04] flex items-center justify-center text-neutral-400 mt-0.5">
+                      <div className="silk-well h-14 w-14 shrink-0 !rounded-2xl flex items-center justify-center text-[var(--ink-faint)] mt-0.5">
                         <Newspaper className="h-5 w-5" />
                       </div>
                     )}
@@ -153,7 +153,7 @@ export function NewsWidget({ region = 'auto', onSearchQuery, onReadArticle }: Ne
                           <button
                             type="button"
                             onClick={() => onReadArticle(item)}
-                            className="text-left text-[0.9375rem] font-semibold text-neutral-900 hover:underline dark:text-[#eef3f8] line-clamp-2 leading-snug"
+                            className={`${titleCls} text-[0.9375rem]`}
                           >
                             {item.title}
                           </button>
@@ -162,7 +162,7 @@ export function NewsWidget({ region = 'auto', onSearchQuery, onReadArticle }: Ne
                             href={item.url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="text-[0.9375rem] font-semibold text-neutral-900 hover:underline dark:text-[#eef3f8] line-clamp-2 leading-snug"
+                            className={`${titleCls} text-[0.9375rem]`}
                           >
                             {item.title}
                           </a>
@@ -171,26 +171,23 @@ export function NewsWidget({ region = 'auto', onSearchQuery, onReadArticle }: Ne
                           href={item.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 transition-opacity shrink-0"
+                          className={iconLink}
                           aria-label={`Open ${item.title} directly`}
                         >
                           <ArrowUpRight className="h-4 w-4" />
                         </a>
                       </div>
 
-                      <div className="flex items-center gap-2 mt-2 text-xs text-neutral-500 dark:text-neutral-400">
-                        <span className="truncate max-w-[140px] font-medium">{item.displayedUrl}</span>
+                      <div className="flex items-center gap-3 mt-2 text-xs text-[var(--ink-dim)]">
+                        <span className="silk-url truncate max-w-[140px] text-[var(--accent-primary)]">{item.displayedUrl}</span>
                         {item.publishedDate && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="truncate">{item.publishedDate}</span>
-                          </>
+                          <span className="silk-url truncate text-[var(--ink-dim)]">{item.publishedDate}</span>
                         )}
                         {onReadArticle && (
                           <button
                             type="button"
                             onClick={() => onReadArticle(item)}
-                            className="ml-auto inline-flex items-center gap-1 font-medium text-neutral-700 hover:text-neutral-950 dark:text-sky-300/90 dark:hover:text-sky-200 shrink-0"
+                            className="ml-auto inline-flex items-center gap-1 font-medium text-[var(--accent-primary)] hover:text-[var(--accent-primary)] shrink-0"
                           >
                             <BookOpen className="h-3.5 w-3.5" />
                             <span>Read</span>
@@ -201,22 +198,21 @@ export function NewsWidget({ region = 'auto', onSearchQuery, onReadArticle }: Ne
                   </div>
                 );
               })()}
-            </OpticalAperture>
+            </div>
 
-            {/* Clean borderless list rows separated by whitespace */}
             {secondaryHeadlines.length > 0 && (
-              <div className="space-y-1.5">
-                {secondaryHeadlines.map((item) => (
+              <div>
+                {secondaryHeadlines.map((item, idx) => (
                   <div
                     key={item.id}
-                    className="group rounded-xl px-3 py-2.5 -mx-3 text-left transition-colors hover:bg-neutral-900/[0.04] dark:hover:bg-white/[0.04]"
+                    className={`group px-2 py-3 text-left ${idx > 0 ? 'silk-hairline' : ''}`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       {onReadArticle ? (
                         <button
                           type="button"
                           onClick={() => onReadArticle(item)}
-                          className="text-left text-sm font-medium text-neutral-800 hover:text-neutral-950 dark:text-neutral-100 dark:hover:text-white line-clamp-2 leading-snug"
+                          className={`${titleCls} text-sm font-medium`}
                         >
                           {item.title}
                         </button>
@@ -225,7 +221,7 @@ export function NewsWidget({ region = 'auto', onSearchQuery, onReadArticle }: Ne
                           href={item.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="text-sm font-medium text-neutral-800 hover:text-neutral-950 dark:text-neutral-100 dark:hover:text-white line-clamp-2 leading-snug"
+                          className={`${titleCls} text-sm font-medium`}
                         >
                           {item.title}
                         </a>
@@ -234,19 +230,16 @@ export function NewsWidget({ region = 'auto', onSearchQuery, onReadArticle }: Ne
                         href={item.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100 text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 transition-opacity shrink-0"
+                        className={iconLink}
                         aria-label={`Open ${item.title} directly`}
                       >
                         <ArrowUpRight className="h-4 w-4" />
                       </a>
                     </div>
-                    <div className="flex items-center gap-2 mt-1.5 text-xs text-neutral-500 dark:text-neutral-400">
-                      <span className="truncate max-w-[160px]">{item.displayedUrl}</span>
+                    <div className="flex items-center gap-3 mt-1.5 text-xs">
+                      <span className="silk-url truncate max-w-[160px] text-[var(--accent-primary)]">{item.displayedUrl}</span>
                       {item.publishedDate && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="truncate">{item.publishedDate}</span>
-                        </>
+                        <span className="silk-url truncate text-[var(--ink-dim)]">{item.publishedDate}</span>
                       )}
                     </div>
                   </div>
@@ -255,14 +248,14 @@ export function NewsWidget({ region = 'auto', onSearchQuery, onReadArticle }: Ne
             )}
           </>
         ) : (
-          <OpticalAperture density="text" className="py-8 text-center text-sm text-neutral-400">
+          <div className="silk-well py-8 text-center text-sm text-[var(--ink-dim)]">
             No headlines available.{' '}
-            <button onClick={() => onSearchQuery('world news')} className="underline">
+            <button onClick={() => onSearchQuery('world news')} className="underline text-[var(--ink)]">
               Search news
             </button>
-          </OpticalAperture>
+          </div>
         )}
       </div>
-    </OpticalGlassPane>
+    </section>
   );
 }

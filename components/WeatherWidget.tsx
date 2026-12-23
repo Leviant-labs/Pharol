@@ -14,7 +14,6 @@ import {
 } from 'lucide-react';
 import { SearchRegion, WeatherData } from '@/lib/search-types';
 import { setStoredWeatherCity } from '@/lib/local-storage';
-import { OpticalGlassPane, OpticalAperture } from './OpticalGlassPane';
 
 const REGION_DEFAULT_CITY: Record<Exclude<SearchRegion, 'auto'>, string> = {
   'pt-PT': 'Lisbon',
@@ -155,19 +154,20 @@ export function WeatherWidget({ region = 'auto' }: WeatherWidgetProps) {
   const getWeatherIcon = (text: string) => {
     const t = text.toLowerCase();
     if (t.includes('rain') || t.includes('drizzle')) {
-      return <CloudRain className="h-7 w-7 text-sky-600 dark:text-sky-300" />;
+      return <CloudRain className="h-7 w-7 text-[var(--accent-primary)]" />;
     }
     if (t.includes('clear') || t.includes('sunny')) {
-      return <Sun className="h-7 w-7 text-amber-500 dark:text-amber-300" />;
+      return <Sun className="h-7 w-7 text-[var(--accent-warm)]" />;
     }
-    return <Cloud className="h-7 w-7 text-neutral-600 dark:text-neutral-300" />;
+    return <Cloud className="h-7 w-7 text-[var(--ink-dim)]" />;
   };
 
   return (
-    <OpticalGlassPane className="h-full p-6 transition-colors" contentClassName="h-full flex flex-col justify-between">
-      <div className="flex items-center justify-between pb-4">
-        <div className="flex items-center gap-2 text-sm font-semibold text-neutral-900 dark:text-neutral-100 min-w-0">
-          <MapPin className="h-4 w-4 text-neutral-500 dark:text-neutral-400 shrink-0" />
+    <div className="silk-card silk-card-sm h-full p-6 flex flex-col justify-between">
+      <div className="silk-index pb-3">01 / Weather</div>
+      <div className="flex items-center justify-between pb-4 gap-2">
+        <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)] min-w-0">
+          <MapPin className="h-4 w-4 text-[var(--ink-dim)] shrink-0" />
           {isEditing ? (
             <form onSubmit={handleCitySubmit} className="flex items-center gap-1.5">
               <input
@@ -175,10 +175,10 @@ export function WeatherWidget({ region = 'auto' }: WeatherWidgetProps) {
                 value={inputCity}
                 onChange={(e) => setInputCity(e.target.value)}
                 placeholder="City name"
-                className="w-32 squircle-xs border border-neutral-300 px-2.5 py-1 text-sm text-neutral-900 dark:border-white/15 dark:bg-[#040507]/80 dark:text-neutral-100 focus:outline-none"
+                className="silk-input w-32 px-3 py-1 text-sm text-[var(--ink)]"
                 autoFocus
               />
-              <button type="submit" aria-label="Save city" className="text-neutral-600 hover:text-neutral-950 dark:text-neutral-400">
+              <button type="submit" aria-label="Save city" className="silk-ctl silk-ctl-icon text-[var(--ink)]">
                 <Check className="h-4 w-4" />
               </button>
             </form>
@@ -191,17 +191,17 @@ export function WeatherWidget({ region = 'auto' }: WeatherWidgetProps) {
             >
               <span className="truncate">{weather?.city || city}</span>
               {weather?.country && (
-                <span className="text-xs font-normal text-neutral-400 shrink-0">· {weather.country}</span>
+                <span className="text-xs font-normal text-[var(--ink-dim)] shrink-0">{weather.country}</span>
               )}
             </button>
           )}
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={handleUseLocation}
-            className="text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 transition-colors"
+            className="silk-ctl silk-ctl-icon text-[var(--ink)]"
             aria-label="Use my location"
             title="Use current browser location"
           >
@@ -210,14 +210,14 @@ export function WeatherWidget({ region = 'auto' }: WeatherWidgetProps) {
           <button
             type="button"
             onClick={() => setTempUnit(tempUnit === 'C' ? 'F' : 'C')}
-            className="text-xs font-mono text-neutral-500 hover:text-neutral-900 dark:text-neutral-300 dark:hover:text-white"
+            className="silk-ctl silk-ctl-sm font-mono text-[var(--ink)]"
           >
             °{tempUnit}
           </button>
           <button
             type="button"
             onClick={() => fetchWeather(city)}
-            className="text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 transition-colors"
+            className="silk-ctl silk-ctl-icon text-[var(--ink)]"
             aria-label="Refresh weather"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -226,52 +226,52 @@ export function WeatherWidget({ region = 'auto' }: WeatherWidgetProps) {
       </div>
 
       {geoStatus && (
-        <div className="pb-2.5 text-xs text-amber-600 dark:text-amber-400">{geoStatus}</div>
+        <div className="pb-2.5 text-xs text-[var(--accent-warm)]">{geoStatus}</div>
       )}
 
       {loading && !weather ? (
-        <OpticalAperture density="display" className="flex-1 flex items-center justify-center p-6 text-center text-sm text-neutral-400">
+        <div className="silk-well flex-1 flex items-center justify-center p-6 text-center text-sm text-[var(--ink-dim)]">
           Loading forecast...
-        </OpticalAperture>
+        </div>
       ) : weather ? (
         <div className="flex-1 flex flex-col justify-between">
-          <OpticalAperture density="display" className="p-5">
+          <div className="silk-well p-5">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3.5">
                 {getWeatherIcon(weather.weatherText)}
                 <div>
-                  <div className="text-4xl font-bold tracking-tight text-neutral-950 dark:text-white tabular-nums leading-none">
+                  <div className="text-4xl font-bold tracking-tight text-[var(--ink)] tabular-nums leading-none">
                     {convertTemp(weather.temperature)}°{tempUnit}
                   </div>
-                  <div className="mt-1.5 text-sm text-neutral-600 dark:text-neutral-300">
+                  <div className="mt-1.5 text-sm text-[var(--ink-dim)]">
                     {weather.weatherText}
                   </div>
                 </div>
               </div>
             </div>
 
-            <div className="mt-4 pt-3 border-t border-neutral-900/10 dark:border-white/[0.08] flex items-center justify-between text-[0.8125rem] text-neutral-600 dark:text-neutral-300">
+            <div className="mt-4 pt-3 silk-hairline flex items-center justify-between text-[0.8125rem] text-[var(--ink-dim)]">
               <div className="flex items-center gap-1.5">
-                <Wind className="h-3.5 w-3.5 text-neutral-400" />
+                <Wind className="h-3.5 w-3.5 text-[var(--ink-faint)]" />
                 <span className="tabular-nums">{weather.windSpeed} km/h</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <Droplets className="h-3.5 w-3.5 text-neutral-400" />
+                <Droplets className="h-3.5 w-3.5 text-[var(--ink-faint)]" />
                 <span className="tabular-nums">{weather.humidity}%</span>
               </div>
             </div>
-          </OpticalAperture>
+          </div>
 
           <div className="mt-5 grid grid-cols-4 gap-2 pt-1 text-center">
             {weather.daily.slice(1, 5).map((d, i) => (
               <div key={i} className="space-y-1">
-                <div className="text-neutral-400 font-mono text-xs">
+                <div className="silk-url text-[var(--ink-faint)]">
                   {d.date.length > 5 ? d.date.slice(5) : d.date}
                 </div>
-                <div className="text-sm font-semibold text-neutral-800 dark:text-neutral-100 tabular-nums">
+                <div className="text-sm font-semibold text-[var(--ink)] tabular-nums">
                   {convertTemp(d.tempMax)}°
                 </div>
-                <div className="text-xs text-neutral-400 tabular-nums">
+                <div className="text-xs text-[var(--ink-dim)] tabular-nums">
                   {convertTemp(d.tempMin)}°
                 </div>
               </div>
@@ -279,6 +279,6 @@ export function WeatherWidget({ region = 'auto' }: WeatherWidgetProps) {
           </div>
         </div>
       ) : null}
-    </OpticalGlassPane>
+    </div>
   );
 }

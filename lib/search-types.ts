@@ -245,7 +245,14 @@ export interface SavedBookmark {
   category: string;
 }
 
-export type ColorTheme = 'slate' | 'blue' | 'green';
+export type ColorTheme = 'slate' | 'blue' | 'green' | 'google' | 'sunset';
+
+export interface CustomPalette {
+  planeA: string;
+  planeB: string;
+  poolC: string;
+  poolD: string;
+}
 
 export interface ReaderBlock {
   type: 'h2' | 'h3' | 'p' | 'quote' | 'code' | 'ul';

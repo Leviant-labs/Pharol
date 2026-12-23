@@ -137,13 +137,14 @@ export function LandingHero({
   ];
 
   return (
-    <div className="mx-auto max-w-7xl px-5 pt-14 pb-20 sm:px-8 sm:pt-24">
-      {/* Centered Architectural Search Hero */}
-      <div className="mx-auto max-w-3xl text-center">
-        <h1 className="text-[clamp(3rem,2.2rem+2.6vw,4.75rem)] leading-[1.04] font-bold tracking-[-0.035em] text-neutral-950 dark:text-white [text-wrap:balance]">
+    <div className="silk-shell pt-14 pb-20 sm:pt-24">
+      {/* Centered Search Hero */}
+      <div className="silk-card silk-card-lg mx-auto max-w-[960px] px-6 py-10 sm:px-12 sm:py-14 text-center">
+        <p className="silk-index">01 / Search</p>
+        <h1 className="mt-3 text-[clamp(3rem,2.2rem+2.6vw,4.75rem)] leading-[1.04] font-bold tracking-[-0.035em] text-[var(--ink)] [text-wrap:balance]">
           Pharol
         </h1>
-        <p className="mt-4 text-base sm:text-[1.0625rem] leading-[1.5] text-neutral-600 dark:text-neutral-300/90 [text-wrap:pretty]">
+        <p className="mt-4 text-base sm:text-[1.0625rem] leading-[1.5] text-[var(--ink-dim)] [text-wrap:pretty]">
           Private metasearch · Keyless multi-engine ranking · Zero server retention
         </p>
 
@@ -157,8 +158,8 @@ export function LandingHero({
             }}
             className="flex items-center"
           >
-            <div className="relative w-full">
-              <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4 text-neutral-400">
+            <div className="silk-dock relative w-full">
+              <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4 text-[var(--ink-faint)]">
                 <Search className="h-4.5 w-4.5" />
               </div>
               <input
@@ -175,7 +176,7 @@ export function LandingHero({
                 onKeyDown={handleKeyDown}
                 placeholder={`Search ${category === 'all' ? 'the web, papers, code, news' : category}...`}
                 aria-label="Search query"
-                className="w-full squircle-lg pharol-liquid-dock py-2.5 sm:py-3 pl-11 pr-32 text-[0.9375rem] sm:text-base text-neutral-900 placeholder:text-neutral-400 focus:border-sky-400/35 focus:outline-none focus:ring-2 focus:ring-sky-400/15 dark:text-[#eef3f8] dark:placeholder:text-neutral-400 dark:focus:border-sky-300/25 dark:focus:ring-sky-400/15 transition-all"
+                className="silk-input py-3 sm:py-3.5 pl-11 pr-36 text-[0.9375rem] sm:text-base"
                 autoFocus
               />
               {query && (
@@ -185,7 +186,7 @@ export function LandingHero({
                     onUpdateQuery('');
                     setSuggestions([]);
                   }}
-                  className="absolute inset-y-0 right-28 flex items-center pr-2 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
+                  className="absolute inset-y-0 right-28 flex items-center pr-2 text-[var(--ink-faint)] hover:text-[var(--ink)]"
                   aria-label="Clear input"
                 >
                   <X className="h-4 w-4" />
@@ -193,7 +194,7 @@ export function LandingHero({
               )}
               <button
                 type="submit"
-                className="absolute inset-y-1 right-1 flex items-center gap-1.5 squircle-md pharol-liquid-btn px-4 sm:px-5 text-[0.8125rem] sm:text-sm font-medium"
+                className="silk-ctl silk-ctl-sm silk-tint-sapphire absolute inset-y-1.5 right-1.5 flex items-center gap-1.5 px-4 sm:px-5 font-medium text-[var(--ink)]"
               >
                 <span>Search</span>
                 <ArrowRight className="h-3.5 w-3.5" />
@@ -202,7 +203,7 @@ export function LandingHero({
           </form>
 
           {showSuggestions && suggestions.length > 0 && (
-            <div className="absolute left-0 right-0 top-full z-30 mt-2.5 overflow-hidden squircle-xl pharol-reader-glass pharol-liquid-iridescent text-left">
+            <div className="absolute left-0 right-0 top-full z-30 mt-2.5 overflow-hidden silk-card silk-card-sm text-left">
               {suggestions.map((item, idx) => (
                 <button
                   key={idx}
@@ -214,11 +215,11 @@ export function LandingHero({
                   }}
                   className={`w-full flex items-center gap-3 px-5 py-3 text-[0.9375rem] text-left transition-colors ${
                     idx === selectedIndex
-                      ? 'bg-neutral-900/10 text-neutral-950 dark:bg-white/10 dark:text-white'
-                      : 'text-neutral-700 hover:bg-neutral-900/5 dark:text-neutral-300 dark:hover:bg-white/5'
+                      ? 'bg-white/10 text-[var(--ink)]'
+                      : 'text-[var(--ink-dim)] hover:bg-white/5'
                   }`}
                 >
-                  <Search className="h-4 w-4 text-neutral-400 shrink-0" />
+                  <Search className="h-4 w-4 text-[var(--ink-faint)] shrink-0" />
                   <span className="truncate">{item}</span>
                 </button>
               ))}
@@ -227,8 +228,8 @@ export function LandingHero({
         </div>
 
         {/* Clean inline operator & !bang shortcuts */}
-        <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[0.8125rem] text-neutral-500 dark:text-neutral-400">
-          <span>Operators:</span>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[0.8125rem] text-[var(--ink-faint)]">
+          <span className="silk-micro">Operators</span>
           {quickOperators.map((op) => (
             <button
               key={op.label}
@@ -239,15 +240,15 @@ export function LandingHero({
                 onUpdateQuery(clean);
                 inputRef.current?.focus();
               }}
-              className="font-mono text-[0.8125rem] text-neutral-600 hover:text-neutral-950 hover:underline dark:text-neutral-300/85 dark:hover:text-white transition-colors"
+              className="font-mono text-[0.8125rem] text-[var(--ink-dim)] hover:text-[var(--ink)] hover:underline transition-colors"
             >
               {op.label}
             </button>
           ))}
         </div>
 
-        <div className="mt-2.5 flex flex-wrap items-center justify-center gap-x-3.5 gap-y-2 text-[0.8125rem] text-neutral-500 dark:text-neutral-400">
-          <span>!Bangs:</span>
+        <div className="mt-2.5 flex flex-wrap items-center justify-center gap-x-3.5 gap-y-2 text-[0.8125rem] text-[var(--ink-faint)]">
+          <span className="silk-micro">!Bangs</span>
           {[
             { bang: '!gh', title: 'GitHub repositories' },
             { bang: '!docs', title: 'Context7, Exa Code, GitMCP & MDN docs' },
@@ -277,8 +278,8 @@ export function LandingHero({
               }}
               className={`font-mono text-[0.8125rem] transition-colors hover:underline ${
                 new RegExp(`(?:^|\\s)${b.bang}(?=\\s|$)`, 'i').test(query)
-                  ? 'font-semibold text-neutral-950 dark:text-white underline'
-                  : 'text-neutral-600 hover:text-neutral-950 dark:text-neutral-300/85 dark:hover:text-white'
+                  ? 'font-semibold text-[var(--accent-primary)] underline'
+                  : 'text-[var(--ink-dim)] hover:text-[var(--ink)]'
               }`}
             >
               {b.bang}
@@ -287,13 +288,11 @@ export function LandingHero({
         </div>
       </div>
 
-      {/* Local Briefing Strip — floats directly in Layer 0 negative space without a divider bar */}
-      <div className="mt-20 sm:mt-24 pt-2">
-        <div className="flex items-center justify-between mb-6 px-1 text-sm text-neutral-500 dark:text-neutral-400">
-          <span className="font-semibold text-neutral-800 dark:text-neutral-100">
-            Local Briefing
-          </span>
-          <span className="text-[0.8125rem]">Stored strictly in browser cache</span>
+      {/* Local Briefing */}
+      <div className="mt-16 sm:mt-20 pt-2">
+        <div className="flex items-center justify-between mb-6 px-1 text-sm">
+          <span className="silk-index">02 / Local Briefing</span>
+          <span className="text-[0.8125rem] text-[var(--ink-faint)]">Stored strictly in browser cache</span>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">

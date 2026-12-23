@@ -23,10 +23,11 @@ import { getCapabilitiesEnvMap, getUserConfigFields } from '@/lib/providers/mani
 import { DEFAULT_SEARCH_PROFILE } from '@/lib/search/profile-schema';
 import type {
   ColorTheme,
+  CustomPalette,
   ProviderKeyStatus,
   SearchProfile,
 } from '@/lib/search-types';
-import { OpticalAperture, OpticalGlassPane } from './OpticalGlassPane';
+import { SilkTrack } from './SilkTrack';
 import { EnginesFallbackTab } from './settings/EnginesFallbackTab';
 import { KeysQuotasTab, type LiveCooldownSummary } from './settings/KeysQuotasTab';
 import { RankingFusionTab } from './settings/RankingFusionTab';
@@ -43,6 +44,8 @@ interface PrivacyModalProps {
   onDataCleared: () => void;
   colorTheme: ColorTheme;
   onChangeColorTheme: (theme: ColorTheme) => void;
+  customColors?: CustomPalette | null;
+  onChangeCustomColors?: (next: CustomPalette | null) => void;
   providerKeyStatus: ProviderKeyStatus;
   providerCookieBytes?: { usedBytes: number; maxBytes: number };
   onProviderKeysUpdated: (
@@ -72,6 +75,8 @@ export function PrivacyModal({
   onDataCleared,
   colorTheme,
   onChangeColorTheme,
+  customColors = null,
+  onChangeCustomColors,
   providerKeyStatus,
   providerCookieBytes = { usedBytes: 0, maxBytes: 2500 },
   onProviderKeysUpdated,
@@ -84,6 +89,7 @@ export function PrivacyModal({
     tab: ModalTab;
   } | null>(null);
   const [clearedMsg, setClearedMsg] = useState<string | null>(null);
+  const [editingPalette, setEditingPalette] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [capabilities, setCapabilities] = useState<CapabilitiesPayload | null>(null);
   const [liveCooldowns, setLiveCooldowns] = useState<LiveCooldownSummary[]>([]);
@@ -343,10 +349,12 @@ export function PrivacyModal({
     }
   };
 
-  const tones: Array<{ id: ColorTheme; label: string }> = [
-    { id: 'slate', label: 'Neutral Slate' },
-    { id: 'blue', label: 'Deep Cobalt' },
-    { id: 'green', label: 'Forest Sage' },
+  const tones: Array<{ id: ColorTheme; label: string; colors: [string, string, string, string] }> = [
+    { id: 'slate', label: 'Neutral Slate', colors: ['#94a3b8', '#cbd5e1', '#475569', '#64748b'] },
+    { id: 'blue', label: 'Deep Cobalt', colors: ['#38bdf8', '#818cf8', '#06b6d4', '#3b82f6'] },
+    { id: 'green', label: 'Forest Sage', colors: ['#34d399', '#d4a056', '#059669', '#84cc16'] },
+    { id: 'google', label: 'Google Spectrum', colors: ['#4285f4', '#ea4335', '#fbbc05', '#34a853'] },
+    { id: 'sunset', label: 'Amber Rose', colors: ['#fb7185', '#fbbf24', '#6366f1', '#f97316'] },
   ];
 
   const localhostSearchUrl = 'http://localhost:3000/?q=%s';
@@ -392,31 +400,26 @@ export function PrivacyModal({
       className="w-full max-w-3xl open:flex items-center justify-center p-2 sm:p-4"
       {...({ closedby: 'any' } as Record<string, unknown>)}
     >
-      <OpticalGlassPane
-        variant="reader"
-        iridescent
-        className="w-full max-w-3xl max-h-[90vh] text-left overflow-hidden"
-        contentClassName="flex flex-col min-h-0 max-h-[90vh]"
-      >
+      <div className="silk-card silk-card-lg w-full max-w-3xl max-h-[90vh] text-left overflow-hidden flex flex-col min-h-0">
         {/* Dialog Header */}
-        <div className="flex items-center justify-between px-6 pt-5 pb-3 border-b border-neutral-900/10 dark:border-white/[0.08] shrink-0">
+        <div className="flex items-center justify-between px-6 pt-5 pb-3 border-white/[0.08] shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             {activeTab === 'privacy' ? (
-              <Settings className="h-4 w-4 text-neutral-700 dark:text-neutral-300 shrink-0" />
+              <Settings className="h-4 w-4 text-[var(--ink-dim)] shrink-0" />
             ) : activeTab === 'keys' ? (
-              <KeyRound className="h-4 w-4 text-neutral-700 dark:text-neutral-300 shrink-0" />
+              <KeyRound className="h-4 w-4 text-[var(--ink-dim)] shrink-0" />
             ) : activeTab === 'engines' ? (
-              <SlidersHorizontal className="h-4 w-4 text-neutral-700 dark:text-neutral-300 shrink-0" />
+              <SlidersHorizontal className="h-4 w-4 text-[var(--ink-dim)] shrink-0" />
             ) : activeTab === 'fusion' ? (
-              <Sliders className="h-4 w-4 text-neutral-700 dark:text-neutral-300 shrink-0" />
+              <Sliders className="h-4 w-4 text-[var(--ink-dim)] shrink-0" />
             ) : activeTab === 'feeds' ? (
-              <Rss className="h-4 w-4 text-neutral-700 dark:text-neutral-300 shrink-0" />
+              <Rss className="h-4 w-4 text-[var(--ink-dim)] shrink-0" />
             ) : (
-              <Terminal className="h-4 w-4 text-neutral-700 dark:text-neutral-300 shrink-0" />
+              <Terminal className="h-4 w-4 text-[var(--ink-dim)] shrink-0" />
             )}
             <h1
               id="privacy-dialog-title"
-              className="text-sm font-semibold text-neutral-950 dark:text-white truncate"
+              className="text-sm font-semibold text-[var(--ink)] truncate"
             >
               {tabHeading[activeTab]}
             </h1>
@@ -425,7 +428,7 @@ export function PrivacyModal({
           <button
             type="button"
             onClick={handleClose}
-            className="squircle-xs pharol-glass-chip p-1.5 text-neutral-600 hover:text-neutral-950 dark:text-neutral-200 dark:hover:text-white shrink-0"
+            className="silk-ctl silk-ctl-icon !h-8 !w-8 text-[var(--ink)] hover:text-[var(--ink)] shrink-0"
             aria-label="Close settings modal"
           >
             <X className="h-4 w-4" />
@@ -433,32 +436,30 @@ export function PrivacyModal({
         </div>
 
         {/* Horizontal Tablist */}
-        <div
-          role="tablist"
-          aria-label="Settings sections"
-          className="px-6 pt-2.5 pb-1.5 flex items-center gap-1.5 border-b border-neutral-900/10 dark:border-white/[0.08] text-xs overflow-x-auto scrollbar-none shrink-0"
-        >
-          {tabs.map((t) => {
-            const selected = activeTab === t.id;
-            return (
-              <button
-                key={t.id}
-                role="tab"
-                id={`tab-${t.id}`}
-                aria-selected={selected}
-                aria-controls={`panel-${t.id}`}
-                type="button"
-                onClick={() => setActiveTab(t.id)}
-                className={`squircle-xs px-3 py-1.5 font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  selected
-                    ? 'pharol-liquid-btn'
-                    : 'text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-neutral-100'
-                }`}
-              >
-                {t.label}
-              </button>
-            );
-          })}
+        <div className="px-6 pt-2.5 pb-1.5 overflow-x-auto scrollbar-none shrink-0">
+          <SilkTrack
+            role="tablist"
+            aria-label="Settings sections"
+            className="text-xs"
+          >
+            {tabs.map((t) => {
+              const selected = activeTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  role="tab"
+                  id={`tab-${t.id}`}
+                  aria-selected={selected ? 'true' : 'false'}
+                  aria-controls={`panel-${t.id}`}
+                  type="button"
+                  onClick={() => setActiveTab(t.id)}
+                  className="silk-track-item font-medium shrink-0"
+                >
+                  {t.label}
+                </button>
+              );
+            })}
+          </SilkTrack>
         </div>
 
         {/* Scrollable Tab Content */}
@@ -466,68 +467,148 @@ export function PrivacyModal({
           role="tabpanel"
           id={`panel-${activeTab}`}
           aria-labelledby={`tab-${activeTab}`}
-          className="min-h-0 flex-1 overflow-y-auto optical-scroll px-6 py-4 space-y-4 text-xs text-neutral-600 dark:text-neutral-300"
+          className="min-h-0 flex-1 overflow-y-auto px-6 py-4 space-y-4 text-xs text-[var(--ink-dim)]"
         >
           {activeTab === 'privacy' ? (
             <>
-              <OpticalAperture density="display" className="p-4 space-y-1.5">
-                <div className="flex items-center gap-2 font-medium text-neutral-900 dark:text-neutral-100">
-                  <Lock className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-300" />
+              <div className="silk-well p-4 space-y-1.5">
+                <div className="flex items-center gap-2 font-medium text-[var(--ink)]">
+                  <Lock className="h-3.5 w-3.5 text-[var(--ink-dim)]" />
                   <span>Stateless Zero-Telemetry Search</span>
                 </div>
-                <p className="leading-relaxed text-neutral-600 dark:text-neutral-300">
+                <p className="leading-relaxed text-[var(--ink-dim)]">
                   Search defaults live locally in{' '}
-                  <code className="font-mono text-[0.6875rem] bg-neutral-900/10 dark:bg-white/10 px-1.5 py-0.5 squircle-xs">
+                  <code className="font-mono text-[0.6875rem] bg-white/10 px-1.5 py-0.5 rounded-md">
                     ~/.pharol/config.json
                   </code>
                   . Optional API keys live in an encrypted HttpOnly cookie for eight hours, while history &amp; bookmarks stay strictly in{' '}
-                  <code className="font-mono text-[0.6875rem] bg-neutral-900/10 dark:bg-white/10 px-1.5 py-0.5 squircle-xs">
+                  <code className="font-mono text-[0.6875rem] bg-white/10 px-1.5 py-0.5 rounded-md">
                     localStorage
                   </code>
                   .
                 </p>
-              </OpticalAperture>
+              </div>
 
-              <div className="space-y-2">
-                <div className="font-semibold text-neutral-900 dark:text-neutral-100">
-                  Accent Tone
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {tones.map((t) => (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-semibold text-[var(--ink)]">
+                    Accent Tone
+                  </div>
+                  {onChangeCustomColors && (
                     <button
-                      key={t.id}
                       type="button"
-                      onClick={() => onChangeColorTheme(t.id)}
-                      className={`squircle-sm px-2.5 py-2 text-xs font-medium whitespace-nowrap ${
-                        colorTheme === t.id
-                          ? 'pharol-liquid-btn'
-                          : 'pharol-glass-chip text-neutral-700 dark:text-neutral-200'
-                      }`}
+                      onClick={() => setEditingPalette((prev) => !prev)}
+                      className={`silk-ctl silk-ctl-sm text-xs ${editingPalette ? 'silk-ctl-active' : ''}`}
                     >
-                      {t.label}
+                      {editingPalette ? 'Done' : 'Edit Colors'}
                     </button>
-                  ))}
+                  )}
                 </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {tones.map((t) => {
+                    const displayColors =
+                      colorTheme === t.id && customColors
+                        ? [customColors.planeA, customColors.planeB, customColors.poolC, customColors.poolD]
+                        : t.colors;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => onChangeColorTheme(t.id)}
+                        className={`px-3 py-2.5 text-xs font-medium whitespace-nowrap flex flex-col items-center gap-1.5 ${
+                          colorTheme === t.id
+                            ? 'silk-ctl-active'
+                            : 'silk-ctl'
+                        }`}
+                      >
+                        <span>{t.label}</span>
+                        <span
+                          aria-hidden="true"
+                          className="h-[3px] w-12 rounded-full opacity-90"
+                          style={{
+                            background: `linear-gradient(90deg, ${displayColors[0]} 0%, ${displayColors[1]} 33%, ${displayColors[2]} 66%, ${displayColors[3]} 100%)`,
+                          }}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+                {editingPalette && onChangeCustomColors && (() => {
+                  const baseTone = tones.find((t) => t.id === colorTheme) ?? tones[0];
+                  const activeColors: CustomPalette = customColors ?? {
+                    planeA: baseTone.colors[0],
+                    planeB: baseTone.colors[1],
+                    poolC: baseTone.colors[2],
+                    poolD: baseTone.colors[3],
+                  };
+                  const slots: Array<{ key: keyof CustomPalette; label: string }> = [
+                    { key: 'planeA', label: 'Primary' },
+                    { key: 'planeB', label: 'Secondary' },
+                    { key: 'poolC', label: 'Pool A' },
+                    { key: 'poolD', label: 'Pool B' },
+                  ];
+                  return (
+                    <div className="silk-well p-3 space-y-2.5">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {slots.map((slot) => (
+                          <label
+                            key={slot.key}
+                            className="flex items-center gap-2 text-xs text-[var(--ink-dim)] cursor-pointer"
+                          >
+                            <input
+                              type="color"
+                              value={activeColors[slot.key]}
+                              onChange={(e) =>
+                                onChangeCustomColors({
+                                  ...activeColors,
+                                  [slot.key]: e.target.value,
+                                })
+                              }
+                              className="h-7 w-7 shrink-0 cursor-pointer rounded-full border-0 bg-transparent p-0"
+                            />
+                            <span className="flex flex-col leading-tight">
+                              <span className="text-[var(--ink)]">{slot.label}</span>
+                              <span className="font-mono text-[0.65rem] uppercase text-[var(--ink-faint)]">
+                                {activeColors[slot.key]}
+                              </span>
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                      {customColors && (
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => onChangeCustomColors(null)}
+                            className="silk-ctl silk-ctl-sm text-xs"
+                          >
+                            Reset {baseTone.label}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="space-y-2">
-                <div className="font-semibold text-neutral-900 dark:text-neutral-100">
+                <div className="font-semibold text-[var(--ink)]">
                   Browser Storage Records
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-center">
-                  <div className="squircle-md pharol-glass-inset p-3">
-                    <div className="text-lg font-bold text-neutral-950 dark:text-white tabular-nums font-mono">
+                  <div className="silk-well p-3">
+                    <div className="text-lg font-bold text-[var(--ink)] tabular-nums font-mono">
                       {historyCount}
                     </div>
-                    <div className="text-[0.6875rem] text-neutral-500 dark:text-neutral-400">
+                    <div className="text-[0.6875rem] text-[var(--ink-faint)]">
                       History Items
                     </div>
                   </div>
-                  <div className="squircle-md pharol-glass-inset p-3">
-                    <div className="text-lg font-bold text-neutral-950 dark:text-white tabular-nums font-mono">
+                  <div className="silk-well p-3">
+                    <div className="text-lg font-bold text-[var(--ink)] tabular-nums font-mono">
                       {bookmarksCount}
                     </div>
-                    <div className="text-[0.6875rem] text-neutral-500 dark:text-neutral-400">
+                    <div className="text-[0.6875rem] text-[var(--ink-faint)]">
                       Saved Bookmarks
                     </div>
                   </div>
@@ -537,9 +618,9 @@ export function PrivacyModal({
               {clearedMsg && (
                 <div
                   role="status"
-                  className="flex items-center gap-1.5 squircle-md pharol-glass-inset p-2.5 text-xs font-medium text-neutral-900 dark:text-neutral-100"
+                  className="flex items-center gap-1.5 silk-well p-2.5 text-xs font-medium text-[var(--ink)]"
                 >
-                  <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                  <Check className="h-4 w-4 text-[var(--accent-signal)]" />
                   <span>{clearedMsg}</span>
                 </div>
               )}
@@ -549,7 +630,7 @@ export function PrivacyModal({
                   type="button"
                   onClick={handleClearHistory}
                   disabled={historyCount === 0}
-                  className="w-full flex items-center justify-center gap-1.5 squircle-sm pharol-glass-chip py-2 text-xs font-medium text-neutral-700 disabled:opacity-40 dark:text-neutral-200"
+                  className="w-full flex items-center justify-center gap-1.5 silk-ctl silk-ctl-sm text-xs font-medium disabled:opacity-40 text-[var(--ink)]"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   <span>Clear Search History Only</span>
@@ -558,7 +639,7 @@ export function PrivacyModal({
                 <button
                   type="button"
                   onClick={handlePurgeAll}
-                  className="w-full flex items-center justify-center gap-1.5 squircle-sm pharol-liquid-btn py-2 text-xs font-medium"
+                  className="w-full flex items-center justify-center gap-1.5 silk-ctl silk-ctl-sm silk-tint-sapphire text-xs font-medium"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   <span>Purge All Local Data</span>
@@ -606,17 +687,17 @@ export function PrivacyModal({
             <>
               {/* Desktop Browser Default Search Engine URL */}
               <div className="space-y-2">
-                <div className="flex items-center gap-1.5 font-semibold text-neutral-900 dark:text-neutral-100">
-                  <Globe className="h-3.5 w-3.5 text-neutral-500" />
+                <div className="flex items-center gap-1.5 font-semibold text-[var(--ink)]">
+                  <Globe className="h-3.5 w-3.5 text-[var(--ink-faint)]" />
                   <span>Desktop Browser Search Engine URL</span>
                 </div>
-                <p className="text-[0.75rem] leading-relaxed text-neutral-500 dark:text-neutral-400">
+                <p className="text-[0.75rem] leading-relaxed text-[var(--ink-faint)]">
                   Add this URL under Chrome / Brave / Firefox <strong>Search Engines → Site Search</strong>. OpenSearch autodiscovery is active at{' '}
                   <a
                     href="/opensearch.xml"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="font-mono underline hover:text-neutral-900 dark:hover:text-neutral-100"
+                    className="font-mono underline hover:text-[var(--ink)]"
                   >
                     /opensearch.xml
                   </a>
@@ -624,22 +705,22 @@ export function PrivacyModal({
                 </p>
 
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 squircle-md pharol-glass-inset px-3 py-2">
+                  <div className="flex items-center justify-between gap-2 silk-well px-3 py-2">
                     <div className="min-w-0">
-                      <div className="text-[0.625rem] uppercase tracking-wider text-neutral-400">
+                      <div className="text-[0.625rem] uppercase tracking-wider text-[var(--ink-faint)]">
                         Localhost URL
                       </div>
-                      <code className="block truncate font-mono text-[0.75rem] text-neutral-900 dark:text-neutral-100">
+                      <code className="block truncate font-mono text-[0.75rem] text-[var(--ink)]">
                         {localhostSearchUrl}
                       </code>
                     </div>
                     <button
                       type="button"
                       onClick={() => copyText('localhost-url', localhostSearchUrl)}
-                      className="inline-flex items-center gap-1 squircle-xs pharol-glass-chip px-2.5 py-1 text-[0.75rem] font-medium text-neutral-700 dark:text-neutral-200 shrink-0"
+                      className="inline-flex items-center gap-1 silk-ctl silk-ctl-sm text-[0.75rem] font-medium text-[var(--ink)] shrink-0"
                     >
                       {copiedKey === 'localhost-url' ? (
-                        <Check className="h-3 w-3 text-emerald-500" />
+                        <Check className="h-3 w-3 text-[var(--accent-signal)]" />
                       ) : (
                         <Copy className="h-3 w-3" />
                       )}
@@ -648,22 +729,22 @@ export function PrivacyModal({
                   </div>
 
                   {origin !== 'http://localhost:3000' && (
-                    <div className="flex items-center justify-between gap-2 squircle-md pharol-glass-inset px-3 py-2">
+                    <div className="flex items-center justify-between gap-2 silk-well px-3 py-2">
                       <div className="min-w-0">
-                        <div className="text-[0.625rem] uppercase tracking-wider text-neutral-400">
+                        <div className="text-[0.625rem] uppercase tracking-wider text-[var(--ink-faint)]">
                           Current Instance URL
                         </div>
-                        <code className="block truncate font-mono text-[0.75rem] text-neutral-900 dark:text-neutral-100">
+                        <code className="block truncate font-mono text-[0.75rem] text-[var(--ink)]">
                           {currentSearchUrl}
                         </code>
                       </div>
                       <button
                         type="button"
                         onClick={() => copyText('current-url', currentSearchUrl)}
-                        className="inline-flex items-center gap-1 squircle-xs pharol-glass-chip px-2.5 py-1 text-[0.75rem] font-medium text-neutral-700 dark:text-neutral-200 shrink-0"
+                        className="inline-flex items-center gap-1 silk-ctl silk-ctl-sm text-[0.75rem] font-medium text-[var(--ink)] shrink-0"
                       >
                         {copiedKey === 'current-url' ? (
-                          <Check className="h-3 w-3 text-emerald-500" />
+                          <Check className="h-3 w-3 text-[var(--accent-signal)]" />
                         ) : (
                           <Copy className="h-3 w-3" />
                         )}
@@ -675,17 +756,17 @@ export function PrivacyModal({
               </div>
 
               {/* MCP Server Mode */}
-              <div className="space-y-2.5 pt-2 border-t border-neutral-900/10 dark:border-white/10">
+              <div className="space-y-2.5 pt-2 border-white/10">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 font-semibold text-neutral-900 dark:text-neutral-100">
-                    <Terminal className="h-3.5 w-3.5 text-neutral-500" />
+                  <div className="flex items-center gap-1.5 font-semibold text-[var(--ink)]">
+                    <Terminal className="h-3.5 w-3.5 text-[var(--ink-faint)]" />
                     <span>Hosted MCP Server Endpoint</span>
                   </div>
                   <button
                     type="button"
                     onClick={handleTestMcp}
                     disabled={mcpTestState === 'testing'}
-                    className="inline-flex items-center gap-1 squircle-xs pharol-glass-chip px-3 py-1 text-[0.75rem] font-medium text-neutral-700 dark:text-neutral-200"
+                    className="inline-flex items-center gap-1 silk-ctl silk-ctl-sm text-[0.75rem] font-medium text-[var(--ink)]"
                   >
                     <Play className="h-3 w-3" />
                     <span>{mcpTestState === 'testing' ? 'Testing...' : 'Test MCP'}</span>
@@ -695,27 +776,27 @@ export function PrivacyModal({
                 {mcpTestMsg && (
                   <div
                     role="status"
-                    className={`squircle-md pharol-glass-inset px-3 py-2 text-[0.75rem] font-mono ${
+                    className={`silk-well px-3 py-2 text-[0.75rem] font-mono ${
                       mcpTestState === 'ok'
-                        ? 'text-emerald-700 dark:text-emerald-400'
-                        : 'text-amber-700 dark:text-amber-400'
+                        ? 'text-[var(--accent-signal)]'
+                        : 'text-[var(--accent-warm)]'
                     }`}
                   >
                     {mcpTestMsg}
                   </div>
                 )}
 
-                <div className="flex items-center justify-between gap-2 squircle-md pharol-glass-inset px-3 py-2">
-                  <code className="truncate font-mono text-[0.75rem] text-neutral-900 dark:text-neutral-100">
+                <div className="flex items-center justify-between gap-2 silk-well px-3 py-2">
+                  <code className="truncate font-mono text-[0.75rem] text-[var(--ink)]">
                     {mcpUrl}
                   </code>
                   <button
                     type="button"
                     onClick={() => copyText('mcp-url', mcpUrl)}
-                    className="inline-flex items-center gap-1 squircle-xs pharol-glass-chip px-2.5 py-1 text-[0.75rem] font-medium text-neutral-700 dark:text-neutral-200 shrink-0"
+                    className="inline-flex items-center gap-1 silk-ctl silk-ctl-sm text-[0.75rem] font-medium text-[var(--ink)] shrink-0"
                   >
                     {copiedKey === 'mcp-url' ? (
-                      <Check className="h-3 w-3 text-emerald-500" />
+                      <Check className="h-3 w-3 text-[var(--accent-signal)]" />
                     ) : (
                       <Copy className="h-3 w-3" />
                     )}
@@ -723,24 +804,24 @@ export function PrivacyModal({
                   </button>
                 </div>
 
-                <OpticalAperture density="text" className="relative p-3 text-[0.75rem] font-mono text-neutral-200 overflow-x-auto">
+                <div className="silk-well relative p-3 text-[0.75rem] font-mono text-[var(--ink)] overflow-x-auto">
                   <button
                     type="button"
                     onClick={() => copyText('mcp-json', mcpConfigSnippet)}
-                    className="absolute right-2 top-2 inline-flex items-center gap-1 squircle-xs bg-white/15 px-2.5 py-0.5 text-[0.6875rem] text-neutral-100 hover:bg-white/25"
+                    className="absolute right-2 top-2 silk-ctl silk-ctl-sm text-[0.6875rem] text-[var(--ink)]"
                   >
                     {copiedKey === 'mcp-json' ? 'Copied' : 'Copy JSON'}
                   </button>
                   <pre className="leading-relaxed">{mcpConfigSnippet}</pre>
-                </OpticalAperture>
+                </div>
 
                 <div className="grid grid-cols-2 gap-1.5 pt-1">
                   {SEARX_MCP_TOOLS.map((t) => (
-                    <div key={t.name} className="squircle-sm pharol-glass-inset px-2.5 py-1.5">
-                      <div className="font-mono text-[0.75rem] font-semibold text-neutral-900 dark:text-neutral-100">
+                    <div key={t.name} className="silk-well px-2.5 py-1.5">
+                      <div className="font-mono text-[0.75rem] font-semibold text-[var(--ink)]">
                         {t.name}
                       </div>
-                      <div className="text-[0.6875rem] text-neutral-500 dark:text-neutral-400 truncate">
+                      <div className="text-[0.6875rem] text-[var(--ink-faint)] truncate">
                         {t.title}
                       </div>
                     </div>
@@ -749,16 +830,16 @@ export function PrivacyModal({
               </div>
 
               {/* Server Environment Summary */}
-              <div className="space-y-2 pt-2 border-t border-neutral-900/10 dark:border-white/10">
-                <div className="font-semibold text-neutral-900 dark:text-neutral-100">
+              <div className="space-y-2 pt-2 border-white/10">
+                <div className="font-semibold text-[var(--ink)]">
                   Upstream Rate-Limit Mode (Server Env)
                 </div>
-                <p className="text-[0.75rem] leading-relaxed text-neutral-500 dark:text-neutral-400">
+                <p className="text-[0.75rem] leading-relaxed text-[var(--ink-faint)]">
                   All providers run keyless by default (except CORE v3). Add your own keys in{' '}
                   <button
                     type="button"
                     onClick={() => setActiveTab('keys')}
-                    className="underline font-medium text-neutral-800 dark:text-neutral-200"
+                    className="underline font-medium text-[var(--ink)]"
                   >
                     Keys &amp; Quotas
                   </button>
@@ -770,19 +851,19 @@ export function PrivacyModal({
                     return (
                       <div
                         key={p.id}
-                        className="flex items-center justify-between gap-2 squircle-sm pharol-glass-inset px-2.5 py-1.5 text-[0.75rem]"
+                        className="flex items-center justify-between gap-2 silk-well px-2.5 py-1.5 text-[0.75rem]"
                       >
                         <div className="min-w-0">
-                          <div className="font-medium text-neutral-800 dark:text-neutral-200">
+                          <div className="font-medium text-[var(--ink)]">
                             {p.label}
                           </div>
-                          <code className="block truncate font-mono text-[0.6875rem] text-neutral-400">
+                          <code className="block truncate font-mono text-[0.6875rem] text-[var(--ink-faint)]">
                             {p.varName}
                           </code>
                         </div>
                         <span
                           className={`font-mono text-[0.6875rem] shrink-0 ${
-                            active ? 'text-emerald-700 dark:text-emerald-400' : 'text-neutral-400'
+                            active ? 'text-[var(--accent-signal)]' : 'text-[var(--ink-faint)]'
                           }`}
                         >
                           {active ? 'Key Active' : 'Keyless'}
@@ -797,21 +878,21 @@ export function PrivacyModal({
         </div>
 
         {/* Modal Footer */}
-        <div className="px-6 py-3 border-t border-neutral-900/10 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="px-6 py-3 border-white/[0.08] flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="text-xs min-w-0">
             {profileMsg ? (
               <span
                 role={profileMsg.kind === 'error' ? 'alert' : 'status'}
                 className={
                   profileMsg.kind === 'error'
-                    ? 'text-amber-600 dark:text-amber-400'
-                    : 'text-emerald-700 dark:text-emerald-400'
+                    ? 'text-[var(--accent-warm)]'
+                    : 'text-[var(--accent-signal)]'
                 }
               >
                 {profileMsg.text}
               </span>
             ) : PROFILE_TABS.has(activeTab) && profileDirty ? (
-              <span className="text-amber-600 dark:text-amber-400">Unsaved profile changes</span>
+              <span className="text-[var(--accent-warm)]">Unsaved profile changes</span>
             ) : null}
           </div>
 
@@ -822,7 +903,7 @@ export function PrivacyModal({
                   type="button"
                   disabled={profileBusy}
                   onClick={handleResetProfile}
-                  className="inline-flex items-center gap-1.5 squircle-sm pharol-glass-chip px-3 py-1.5 text-xs font-medium text-neutral-700 dark:text-neutral-200 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 silk-ctl silk-ctl-sm text-xs font-medium text-[var(--ink)] disabled:opacity-50"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   <span>Reset to Defaults</span>
@@ -831,7 +912,7 @@ export function PrivacyModal({
                   type="button"
                   disabled={profileBusy}
                   onClick={handleSaveProfile}
-                  className="squircle-sm pharol-liquid-btn px-4 py-1.5 text-xs font-medium disabled:opacity-50"
+                  className="silk-ctl silk-ctl-sm silk-tint-sapphire text-xs font-medium disabled:opacity-50"
                 >
                   {profileBusy ? 'Saving…' : 'Save Changes'}
                 </button>
@@ -841,13 +922,13 @@ export function PrivacyModal({
             <button
               type="button"
               onClick={handleClose}
-              className="squircle-sm pharol-glass-chip px-4 py-1.5 text-xs font-medium text-neutral-700 hover:text-neutral-950 dark:text-neutral-200 dark:hover:text-white"
+              className="silk-ctl silk-ctl-sm text-xs font-medium text-[var(--ink)] hover:text-[var(--ink)]"
             >
               Close
             </button>
           </div>
         </div>
-      </OpticalGlassPane>
+      </div>
     </dialog>
   );
 }

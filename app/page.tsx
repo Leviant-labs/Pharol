@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Navbar } from '@/components/Navbar';
-import { OpticalVoidCanvas, OpticalTopMask } from '@/components/OpticalVoidCanvas';
+import { SilkBackdrop, SilkOccluder } from '@/components/SilkBackdrop';
 import { LandingHero } from '@/components/LandingHero';
 import { RegularSearchPage } from '@/components/RegularSearchPage';
 import { NewsPageView } from '@/components/NewsPageView';
@@ -21,6 +21,7 @@ import {
   LocalHistoryItem,
   SavedBookmark,
   ColorTheme,
+  CustomPalette,
   UnifiedAnswer,
   AnswerFollowUpTurn,
   TimeRange,
@@ -36,10 +37,10 @@ import {
   getSavedBookmarks,
   toggleSaveBookmark,
   isUrlBookmarked,
-  getStoredTheme,
-  setStoredTheme,
   getStoredColorTheme,
   setStoredColorTheme,
+  getStoredCustomPalette,
+  setStoredCustomPalette,
   getStoredTimeRange,
   setStoredTimeRange,
   getStoredNewsAccessFilter,
@@ -90,8 +91,8 @@ export default function HomePage() {
   const [newsAccessFilter, setNewsAccessFilter] = useState<NewsAccessFilter>('free');
 
   // Theme & Appearance
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [colorTheme, setColorTheme] = useState<ColorTheme>('slate');
+  const [customPalettes, setCustomPalettes] = useState<Partial<Record<ColorTheme, CustomPalette>>>({});
 
   // Privacy & Local Storage state
   const [history, setHistory] = useState<LocalHistoryItem[]>([]);
@@ -106,15 +107,51 @@ export default function HomePage() {
 
   const currentDefaultEngines = searchProfile.categories[category].activeEngines;
 
-  const handleToggleTheme = () => {
-    const next = theme === 'dark' ? 'light' : 'dark';
-    setTheme(next);
-    setStoredTheme(next);
+  const applyPaletteVars = (theme: ColorTheme, override?: CustomPalette | null) => {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    root.dataset.palette = theme;
+    const keys = [
+      '--accent-primary', '--accent-primary-rgb',
+      '--accent-warm', '--accent-warm-rgb',
+      '--accent-signal', '--accent-signal-rgb',
+      '--accent-alert', '--accent-alert-rgb',
+    ];
+    if (!override) {
+      keys.forEach((k) => root.style.removeProperty(k));
+      return;
+    }
+    const hexToRgb = (h: string) => {
+      const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(h);
+      return m ? `${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}` : '56, 189, 248';
+    };
+    root.style.setProperty('--accent-primary', override.planeA);
+    root.style.setProperty('--accent-primary-rgb', hexToRgb(override.planeA));
+    root.style.setProperty('--accent-warm', override.planeB);
+    root.style.setProperty('--accent-warm-rgb', hexToRgb(override.planeB));
+    root.style.setProperty('--accent-signal', override.poolC);
+    root.style.setProperty('--accent-signal-rgb', hexToRgb(override.poolC));
+    root.style.setProperty('--accent-alert', override.poolD);
+    root.style.setProperty('--accent-alert-rgb', hexToRgb(override.poolD));
   };
 
   const handleChangeColorTheme = (newColor: ColorTheme) => {
     setColorTheme(newColor);
     setStoredColorTheme(newColor);
+    applyPaletteVars(newColor, customPalettes[newColor]);
+  };
+
+  const handleUpdateCustomPalette = (theme: ColorTheme, next: CustomPalette | null) => {
+    setCustomPalettes((prev) => {
+      const updated = { ...prev };
+      if (next) updated[theme] = next;
+      else delete updated[theme];
+      setStoredCustomPalette(updated);
+      return updated;
+    });
+    if (theme === colorTheme) {
+      applyPaletteVars(theme, next);
+    }
   };
 
   const handleToggleEphemeralEngine = (eng: string) => {
@@ -534,14 +571,12 @@ export default function HomePage() {
     initializedRef.current = true;
 
     const frame = requestAnimationFrame(() => {
-      const savedTheme = getStoredTheme();
-      setTheme(savedTheme);
-      if (savedTheme === 'dark') {
-        document.documentElement.classList.add('dark');
-      } else {
-        document.documentElement.classList.remove('dark');
-      }
-      setColorTheme(getStoredColorTheme());
+      document.documentElement.classList.add('dark');
+      const storedTheme = getStoredColorTheme();
+      const storedCustom = getStoredCustomPalette();
+      setColorTheme(storedTheme);
+      setCustomPalettes(storedCustom);
+      applyPaletteVars(storedTheme, storedCustom[storedTheme]);
       setHistory(getLocalHistory());
       setBookmarks(getSavedBookmarks());
 
@@ -675,12 +710,12 @@ export default function HomePage() {
 
   const getColorThemeContainerClass = () => {
     if (colorTheme === 'blue') {
-      return 'selection:bg-sky-500/20 selection:text-sky-900 dark:selection:text-sky-200';
+      return 'selection:bg-sky-500/20 selection:text-sky-200';
     }
     if (colorTheme === 'green') {
-      return 'selection:bg-emerald-500/20 selection:text-emerald-900 dark:selection:text-emerald-200';
+      return 'selection:bg-emerald-500/20 selection:text-emerald-200';
     }
-    return 'selection:bg-neutral-500/20 selection:text-neutral-900 dark:selection:text-neutral-100';
+    return 'selection:bg-neutral-500/20 selection:text-neutral-100';
   };
 
   const renderSearchResults = () => {
@@ -843,18 +878,16 @@ export default function HomePage() {
 
   return (
     <div
-      className={`relative min-h-screen flex flex-col transition-colors duration-150 ${getColorThemeContainerClass()}`}
+      className={`relative isolate min-h-screen flex flex-col text-[var(--ink)] ${getColorThemeContainerClass()}`}
     >
-      <OpticalVoidCanvas active={loading || answerLoading} category={category} />
-      <OpticalTopMask active={loading || answerLoading} category={category} />
+      <SilkBackdrop active={loading || answerLoading} category={category} palette={colorTheme} customColors={customPalettes[colorTheme] ?? null} />
+      <SilkOccluder active={loading || answerLoading} category={category} palette={colorTheme} customColors={customPalettes[colorTheme] ?? null} />
 
       <Navbar
         currentCategory={category}
         onSelectCategory={handleSelectCategory}
         region={region}
         onChangeRegion={handleChangeRegion}
-        theme={theme}
-        onToggleTheme={handleToggleTheme}
         onOpenPrivacyModal={() => {
           setModalInitialTab('privacy');
           setIsPrivacyModalOpen(true);
@@ -903,6 +936,8 @@ export default function HomePage() {
           onDataCleared={refreshLocalData}
           colorTheme={colorTheme}
           onChangeColorTheme={handleChangeColorTheme}
+          customColors={customPalettes[colorTheme] ?? null}
+          onChangeCustomColors={(next) => handleUpdateCustomPalette(colorTheme, next)}
           providerKeyStatus={providerKeyStatus}
           providerCookieBytes={providerCookieBytes}
           onProviderKeysUpdated={handleProviderKeysUpdated}
@@ -913,33 +948,30 @@ export default function HomePage() {
           }}
         />
 
-        <footer className="py-8 text-[0.8125rem] text-neutral-500 dark:text-neutral-400 mt-auto">
-          <div className="mx-auto max-w-7xl px-5 sm:px-8 flex flex-col sm:flex-row items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <span className="font-semibold text-neutral-800 dark:text-neutral-200">Pharol</span>
-              <span aria-hidden="true">·</span>
-              <span>Private Metasearch</span>
+        <footer className="silk-shell mt-auto py-8">
+          <div className="silk-card silk-card-sm px-6 py-4 text-[0.8125rem] text-[var(--ink-dim)] flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div className="flex items-center gap-4">
+              <span className="font-semibold text-[var(--ink)]">Pharol</span>
+              <span className="silk-index">Private Metasearch</span>
             </div>
 
-            <div className="flex items-center gap-3.5 text-[0.8125rem]">
-              <span>Local-only history</span>
-              <span aria-hidden="true">·</span>
+            <div className="flex items-center gap-5 text-[0.8125rem]">
+              <span className="text-[var(--ink-faint)]">Local-only history</span>
               <button
                 onClick={() => {
                   setModalInitialTab('mcp');
                   setIsPrivacyModalOpen(true);
                 }}
-                className="hover:underline hover:text-neutral-900 dark:hover:text-white transition-colors"
+                className="hover:underline hover:text-[var(--ink)] transition-colors"
               >
                 MCP &amp; Browser Search
               </button>
-              <span aria-hidden="true">·</span>
               <button
                 onClick={() => {
                   setModalInitialTab('privacy');
                   setIsPrivacyModalOpen(true);
                 }}
-                className="hover:underline hover:text-neutral-900 dark:hover:text-white transition-colors"
+                className="hover:underline hover:text-[var(--ink)] transition-colors"
               >
                 Settings &amp; Privacy
               </button>

@@ -15,7 +15,6 @@ import {
 } from '@/lib/search/profile-schema';
 import { validateFeedUrl } from '@/lib/search/url-utils';
 import type { SearchRegion } from '@/lib/search-types';
-import { OpticalAperture } from '../OpticalGlassPane';
 
 interface RegionFeedsTabProps {
   profile: SearchProfile;
@@ -144,22 +143,22 @@ export function RegionFeedsTab({
   return (
     <div className="space-y-5">
       {/* News Region & Decoding Defaults */}
-      <OpticalAperture density="display" className="p-4 space-y-3.5">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-          <Globe className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+      <div className="silk-well p-4 space-y-3.5">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)]">
+          <Globe className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
           <span>Regional Wires &amp; News Decoding</span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
           <div className="space-y-1">
-            <label htmlFor="news-region" className="block font-medium text-neutral-800 dark:text-neutral-200">
+            <label htmlFor="news-region" className="block font-medium text-[var(--ink)]">
               Default News Region
             </label>
             <select
               id="news-region"
               value={profile.news.region}
               onChange={(e) => updateNews({ region: e.target.value as SearchRegion })}
-              className="w-full squircle-sm pharol-glass-inset px-2.5 py-2 text-xs text-neutral-900 dark:text-neutral-100"
+              className="w-full silk-well silk-input rounded-full px-2.5 py-2 [color-scheme:dark] text-xs text-[var(--ink)]"
             >
               {VALID_SEARCH_REGIONS.map((reg) => (
                 <option key={reg} value={reg}>
@@ -170,7 +169,7 @@ export function RegionFeedsTab({
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="news-gnews-decode" className="block font-medium text-neutral-800 dark:text-neutral-200">
+            <label htmlFor="news-gnews-decode" className="block font-medium text-[var(--ink)]">
               Google News Decoding
             </label>
             <select
@@ -179,7 +178,7 @@ export function RegionFeedsTab({
               onChange={(e) =>
                 updateNews({ googleNewsDecode: e.target.value as GoogleNewsDecodeMode })
               }
-              className="w-full squircle-sm pharol-glass-inset px-2.5 py-2 text-xs text-neutral-900 dark:text-neutral-100"
+              className="w-full silk-well silk-input rounded-full px-2.5 py-2 [color-scheme:dark] text-xs text-[var(--ink)]"
             >
               {VALID_GNEWS_DECODE_MODES.map((m) => (
                 <option key={m} value={m}>
@@ -190,7 +189,7 @@ export function RegionFeedsTab({
           </div>
 
           <div className="space-y-1">
-            <label htmlFor="news-max-decodes" className="block font-medium text-neutral-800 dark:text-neutral-200">
+            <label htmlFor="news-max-decodes" className="block font-medium text-[var(--ink)]">
               Max Hybrid Decodes
             </label>
             <input
@@ -205,7 +204,7 @@ export function RegionFeedsTab({
                   updateNews({ maxGoogleNewsDecodes: Math.max(0, Math.min(12, Math.round(n))) });
                 }
               }}
-              className="w-full squircle-sm pharol-glass-inset px-2.5 py-2 text-xs font-mono text-neutral-900 dark:text-neutral-100"
+              className="w-full silk-well silk-input rounded-full px-2.5 py-2 [color-scheme:dark] text-xs font-mono text-[var(--ink)]"
             />
           </div>
         </div>
@@ -217,9 +216,9 @@ export function RegionFeedsTab({
               type="checkbox"
               checked={profile.news.substackSearch}
               onChange={(e) => updateNews({ substackSearch: e.target.checked })}
-              className="accent-sky-500"
+              className="accent-[var(--accent-primary)]"
             />
-            <span className="text-neutral-800 dark:text-neutral-200">
+            <span className="text-[var(--ink)]">
               Search Substack posts on explicit queries
             </span>
           </label>
@@ -230,25 +229,25 @@ export function RegionFeedsTab({
               type="checkbox"
               checked={profile.news.runOnEmptyQuery}
               onChange={(e) => updateNews({ runOnEmptyQuery: e.target.checked })}
-              className="accent-sky-500"
+              className="accent-[var(--accent-primary)]"
             />
-            <span className="text-neutral-800 dark:text-neutral-200">
+            <span className="text-[var(--ink)]">
               Allow AI news slot during passive topic browsing
             </span>
           </label>
         </div>
-      </OpticalAperture>
+      </div>
 
       {/* Custom RSS / Atom Feeds & OPML Import/Export */}
-      <OpticalAperture density="text" className="p-4 space-y-3.5">
+      <div className="silk-well p-4 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-            <Rss className="h-3.5 w-3.5 text-amber-500" />
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)]">
+            <Rss className="h-3.5 w-3.5 text-[var(--accent-warm)]" />
             <span>Custom RSS / Atom Feeds ({feeds.length}/25)</span>
           </div>
 
           <div className="flex items-center gap-2 text-xs">
-            <label className="inline-flex items-center gap-1.5 squircle-xs pharol-glass-chip px-2.5 py-1 cursor-pointer text-neutral-700 dark:text-neutral-200">
+            <label className="inline-flex items-center gap-1.5 silk-ctl silk-ctl-sm cursor-pointer text-[var(--ink)]">
               <Upload className="h-3 w-3" />
               <span>Import OPML</span>
               <input
@@ -262,7 +261,7 @@ export function RegionFeedsTab({
             <button
               type="button"
               onClick={handleOpmlExport}
-              className="inline-flex items-center gap-1.5 squircle-xs pharol-glass-chip px-2.5 py-1 text-neutral-700 dark:text-neutral-200"
+              className="inline-flex items-center gap-1.5 silk-ctl silk-ctl-sm text-[var(--ink)]"
             >
               <Download className="h-3 w-3" />
               <span>Export OPML</span>
@@ -277,7 +276,7 @@ export function RegionFeedsTab({
             placeholder="Feed label"
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
-            className="sm:col-span-3 squircle-sm pharol-glass-inset px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
+            className="sm:col-span-3 silk-well silk-input rounded-full px-2.5 py-1.5 [color-scheme:dark] text-[var(--ink)]"
           />
           <input
             type="url"
@@ -286,13 +285,13 @@ export function RegionFeedsTab({
             value={newUrl}
             onChange={(e) => setNewUrl(e.target.value)}
             required
-            className="sm:col-span-5 squircle-sm pharol-glass-inset px-2.5 py-1.5 font-mono text-neutral-900 dark:text-neutral-100"
+            className="sm:col-span-5 silk-well silk-input rounded-full px-2.5 py-1.5 [color-scheme:dark] font-mono text-[var(--ink)]"
           />
           <select
             aria-label="Feed topic"
             value={newTopic}
             onChange={(e) => setNewTopic(e.target.value)}
-            className="sm:col-span-2 squircle-sm pharol-glass-inset px-2 py-1.5 text-neutral-900 dark:text-neutral-100"
+            className="sm:col-span-2 silk-well silk-input rounded-full px-2 py-1.5 [color-scheme:dark] text-[var(--ink)]"
           >
             <option value="">All Topics</option>
             <option value="TOP">TOP</option>
@@ -302,7 +301,7 @@ export function RegionFeedsTab({
           </select>
           <button
             type="submit"
-            className="sm:col-span-2 inline-flex items-center justify-center gap-1 squircle-sm pharol-liquid-btn px-3 py-1.5 font-medium"
+            className="sm:col-span-2 inline-flex items-center justify-center gap-1 silk-ctl silk-ctl-sm silk-tint-sapphire font-medium"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>Add</span>
@@ -310,44 +309,44 @@ export function RegionFeedsTab({
         </form>
 
         {feedError && (
-          <p role="alert" className="text-xs text-amber-600 dark:text-amber-400">
+          <p role="alert" className="text-xs text-[var(--accent-warm)]">
             {feedError}
           </p>
         )}
         {opmlNotice && (
-          <p role="status" className="text-xs text-emerald-700 dark:text-emerald-400">
+          <p role="status" className="text-xs text-[var(--accent-signal)]">
             {opmlNotice}
           </p>
         )}
 
         {feeds.length === 0 ? (
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">
+          <p className="text-xs text-[var(--ink-faint)]">
             No custom feeds configured yet. Built-in regional wires remain active.
           </p>
         ) : (
-          <ul className="max-h-52 overflow-y-auto optical-scroll pr-1 space-y-1.5">
+          <ul className="max-h-52 overflow-y-auto pr-1 space-y-1.5">
             {feeds.map((feed, idx) => (
               <li
                 key={feed.url}
-                className="flex items-center justify-between gap-2 squircle-xs pharol-glass-inset px-3 py-2 text-xs"
+                className="flex items-center justify-between gap-2 silk-well px-3 py-2 text-xs"
               >
                 <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={feed.enabled !== false}
                     onChange={() => handleToggleFeed(idx)}
-                    className="accent-sky-500"
+                    className="accent-[var(--accent-primary)]"
                   />
                   <div className="min-w-0">
-                    <div className="font-medium truncate text-neutral-900 dark:text-neutral-100">
+                    <div className="font-medium truncate text-[var(--ink)]">
                       {feed.name}{' '}
                       {feed.topic && (
-                        <span className="font-mono text-[0.6875rem] text-neutral-400">
+                        <span className="font-mono text-[0.6875rem] text-[var(--ink-faint)]">
                           [{feed.topic}]
                         </span>
                       )}
                     </div>
-                    <div className="font-mono text-[0.6875rem] truncate text-neutral-500 dark:text-neutral-400">
+                    <div className="font-mono text-[0.6875rem] truncate text-[var(--ink-faint)]">
                       {feed.url}
                     </div>
                   </div>
@@ -357,7 +356,7 @@ export function RegionFeedsTab({
                   type="button"
                   onClick={() => handleRemoveFeed(idx)}
                   aria-label={`Remove ${feed.name}`}
-                  className="squircle-xs pharol-glass-chip p-1.5 text-neutral-500 hover:text-rose-500"
+                  className="silk-ctl silk-ctl-icon !h-8 !w-8 text-[var(--ink-faint)] hover:text-[var(--accent-alert)]"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -365,7 +364,7 @@ export function RegionFeedsTab({
             ))}
           </ul>
         )}
-      </OpticalAperture>
+      </div>
     </div>
   );
 }

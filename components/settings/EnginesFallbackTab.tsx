@@ -13,7 +13,7 @@ import {
   type SelectionMode,
 } from '@/lib/search/profile-schema';
 import type { SearchCategory } from '@/lib/search-types';
-import { OpticalAperture } from '../OpticalGlassPane';
+import { SilkTrack } from '../SilkTrack';
 
 interface EnginesFallbackTabProps {
   profile: SearchProfile;
@@ -127,8 +127,8 @@ export function EnginesFallbackTab({
     <div className="space-y-5">
       {/* Quick Presets */}
       <div className="space-y-2">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-          <Sparkles className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)]">
+          <Sparkles className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
           <span>Quick Profiles</span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -137,12 +137,12 @@ export function EnginesFallbackTab({
               key={preset.id}
               type="button"
               onClick={() => applyPreset(preset.id)}
-              className="text-left squircle-md pharol-glass-inset p-3 hover:ring-1 hover:ring-sky-400/30 transition-all"
+              className="text-left silk-well p-3 transition-colors"
             >
-              <div className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+              <div className="text-xs font-semibold text-[var(--ink)]">
                 {preset.label}
               </div>
-              <div className="mt-0.5 text-[0.75rem] text-neutral-500 dark:text-neutral-400 leading-snug">
+              <div className="mt-0.5 text-[0.75rem] text-[var(--ink-faint)] leading-snug">
                 {preset.hint}
               </div>
             </button>
@@ -151,31 +151,36 @@ export function EnginesFallbackTab({
       </div>
 
       {/* Category Switcher */}
-      <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none">
-        {CATEGORIES.map((cat) => (
-          <button
-            key={cat.id}
-            type="button"
-            onClick={() => setSelectedCategory(cat.id)}
-            className={`squircle-sm px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
-              selectedCategory === cat.id
-                ? 'pharol-liquid-btn'
-                : 'pharol-glass-chip text-neutral-700 dark:text-neutral-200'
-            }`}
-          >
-            {cat.label}
-          </button>
-        ))}
-      </div>
+      <SilkTrack
+        role="tablist"
+        aria-label="Provider category"
+        className="max-w-full overflow-x-auto scrollbar-none text-xs"
+      >
+        {CATEGORIES.map((cat) => {
+          const selected = selectedCategory === cat.id;
+          return (
+            <button
+              key={cat.id}
+              type="button"
+              role="tab"
+              aria-selected={selected ? 'true' : 'false'}
+              onClick={() => setSelectedCategory(cat.id)}
+              className="silk-track-item font-medium shrink-0"
+            >
+              {cat.label}
+            </button>
+          );
+        })}
+      </SilkTrack>
 
       {/* Category Engines + Signal Gating */}
-      <OpticalAperture density="text" className="p-4 space-y-4">
+      <div className="silk-well p-4 space-y-4">
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+            <h2 className="text-xs font-semibold text-[var(--ink)]">
               Active Engines — {CATEGORIES.find((c) => c.id === selectedCategory)?.label}
             </h2>
-            <span className="font-mono text-[0.75rem] text-neutral-500 dark:text-neutral-400">
+            <span className="font-mono text-[0.75rem] text-[var(--ink-faint)]">
               {categoryConfig.activeEngines.length} selected
             </span>
           </div>
@@ -187,10 +192,10 @@ export function EnginesFallbackTab({
                 <label
                   key={spec.id}
                   htmlFor={`cat-eng-${selectedCategory}-${spec.id}`}
-                  className={`flex items-center gap-2 squircle-xs px-2.5 py-2 text-xs cursor-pointer transition-colors ${
+                  className={`silk-ctl justify-start min-w-0 px-2.5 py-2 text-xs cursor-pointer transition-colors ${
                     checked
-                      ? 'pharol-glass-chip text-neutral-950 dark:text-white font-medium'
-                      : 'pharol-glass-inset text-neutral-500 dark:text-neutral-400'
+                      ? 'silk-ctl-active text-[var(--ink)] font-medium'
+                      : 'text-[var(--ink-faint)]'
                   }`}
                 >
                   <input
@@ -198,7 +203,7 @@ export function EnginesFallbackTab({
                     type="checkbox"
                     checked={checked}
                     onChange={() => toggleCategoryEngine(spec.id)}
-                    className="accent-sky-500"
+                    className="accent-[var(--accent-primary)]"
                   />
                   <span className="truncate">{spec.label}</span>
                 </label>
@@ -210,20 +215,20 @@ export function EnginesFallbackTab({
         {selectedCategory === 'all' && (
           <label
             htmlFor="toggle-intent-gating"
-            className="flex items-start gap-2.5 pt-2 border-t border-neutral-900/10 dark:border-white/[0.07] text-xs cursor-pointer"
+            className="flex items-start gap-2.5 pt-2 border-white/[0.07] text-xs cursor-pointer"
           >
             <input
               id="toggle-intent-gating"
               type="checkbox"
               checked={Boolean(categoryConfig.intentGating)}
               onChange={(e) => updateGating('intentGating', e.target.checked)}
-              className="mt-0.5 accent-sky-500"
+              className="mt-0.5 accent-[var(--accent-primary)]"
             />
             <div>
-              <span className="font-medium text-neutral-900 dark:text-neutral-100">
+              <span className="font-medium text-[var(--ink)]">
                 Intent-Gated Code &amp; Science Expansion
               </span>
-              <p className="text-[0.75rem] text-neutral-500 dark:text-neutral-400">
+              <p className="text-[0.75rem] text-[var(--ink-faint)]">
                 Run GitHub / Code / Academic pools from All Web only when technical or scholarly intent is detected.
               </p>
             </div>
@@ -233,20 +238,20 @@ export function EnginesFallbackTab({
         {(selectedCategory === 'code' || selectedCategory === 'science') && (
           <label
             htmlFor={`toggle-signal-gating-${selectedCategory}`}
-            className="flex items-start gap-2.5 pt-2 border-t border-neutral-900/10 dark:border-white/[0.07] text-xs cursor-pointer"
+            className="flex items-start gap-2.5 pt-2 border-white/[0.07] text-xs cursor-pointer"
           >
             <input
               id={`toggle-signal-gating-${selectedCategory}`}
               type="checkbox"
               checked={categoryConfig.signalGating !== false}
               onChange={(e) => updateGating('signalGating', e.target.checked)}
-              className="mt-0.5 accent-sky-500"
+              className="mt-0.5 accent-[var(--accent-primary)]"
             />
             <div>
-              <span className="font-medium text-neutral-900 dark:text-neutral-100">
+              <span className="font-medium text-[var(--ink)]">
                 Query Signal Gating
               </span>
-              <p className="text-[0.75rem] text-neutral-500 dark:text-neutral-400">
+              <p className="text-[0.75rem] text-[var(--ink-faint)]">
                 {selectedCategory === 'code'
                   ? 'Trigger npm, Crates.io, PyPI, and MDN only when matching ecosystem keywords appear in the query.'
                   : 'Trigger Semantic Scholar, INSPIRE-HEP, and HAL only when matching domain or language signals appear.'}
@@ -254,16 +259,16 @@ export function EnginesFallbackTab({
             </div>
           </label>
         )}
-      </OpticalAperture>
+      </div>
 
       {/* Keyless-First AI Pool Controls */}
       {aiPool ? (
-        <OpticalAperture density="text" className="p-4 space-y-4">
+        <div className="silk-well p-4 space-y-4">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+            <h3 className="text-xs font-semibold text-[var(--ink)]">
               AI Pool &amp; Failover Policy ({CATEGORIES.find((c) => c.id === selectedCategory)?.label})
             </h3>
-            <span className="font-mono text-[0.75rem] text-neutral-500 dark:text-neutral-400">
+            <span className="font-mono text-[0.75rem] text-[var(--ink-faint)]">
               {aiPool.slots === 0 ? 'Disabled' : `${aiPool.slots} active slot${aiPool.slots > 1 ? 's' : ''}`}
             </span>
           </div>
@@ -272,7 +277,7 @@ export function EnginesFallbackTab({
             <div className="space-y-1">
               <label
                 htmlFor="pool-slots"
-                className="block font-medium text-neutral-800 dark:text-neutral-200"
+                className="block font-medium text-[var(--ink)]"
               >
                 AI Slots
               </label>
@@ -280,7 +285,7 @@ export function EnginesFallbackTab({
                 id="pool-slots"
                 value={aiPool.slots}
                 onChange={(e) => updateAiPool({ slots: Number(e.target.value) })}
-                className="w-full squircle-sm pharol-glass-inset px-2.5 py-2 text-xs text-neutral-900 dark:text-neutral-100"
+                className="w-full silk-well silk-input rounded-full px-2.5 py-2 [color-scheme:dark] text-xs text-[var(--ink)]"
               >
                 <option value={0}>0 (Off)</option>
                 <option value={1}>1 (Single Primary)</option>
@@ -291,7 +296,7 @@ export function EnginesFallbackTab({
             <div className="space-y-1">
               <label
                 htmlFor="pool-strategy"
-                className="block font-medium text-neutral-800 dark:text-neutral-200"
+                className="block font-medium text-[var(--ink)]"
               >
                 Credential Strategy
               </label>
@@ -299,7 +304,7 @@ export function EnginesFallbackTab({
                 id="pool-strategy"
                 value={aiPool.strategy}
                 onChange={(e) => updateAiPool({ strategy: e.target.value as ExecutionStrategy })}
-                className="w-full squircle-sm pharol-glass-inset px-2.5 py-2 text-xs text-neutral-900 dark:text-neutral-100"
+                className="w-full silk-well silk-input rounded-full px-2.5 py-2 [color-scheme:dark] text-xs text-[var(--ink)]"
               >
                 {EXECUTION_STRATEGIES.map((s) => (
                   <option key={s} value={s}>
@@ -312,7 +317,7 @@ export function EnginesFallbackTab({
             <div className="space-y-1">
               <label
                 htmlFor="pool-selection-mode"
-                className="block font-medium text-neutral-800 dark:text-neutral-200"
+                className="block font-medium text-[var(--ink)]"
               >
                 Selection Mode
               </label>
@@ -320,7 +325,7 @@ export function EnginesFallbackTab({
                 id="pool-selection-mode"
                 value={aiPool.selectionMode}
                 onChange={(e) => updateAiPool({ selectionMode: e.target.value as SelectionMode })}
-                className="w-full squircle-sm pharol-glass-inset px-2.5 py-2 text-xs text-neutral-900 dark:text-neutral-100"
+                className="w-full silk-well silk-input rounded-full px-2.5 py-2 [color-scheme:dark] text-xs text-[var(--ink)]"
               >
                 {SELECTION_MODES.map((m) => (
                   <option key={m} value={m}>
@@ -341,26 +346,26 @@ export function EnginesFallbackTab({
                 type="checkbox"
                 checked={aiPool.expandOnCoreFailure}
                 onChange={(e) => updateAiPool({ expandOnCoreFailure: e.target.checked })}
-                className="accent-sky-500"
+                className="accent-[var(--accent-primary)]"
               />
-              <span className="text-neutral-800 dark:text-neutral-200">
+              <span className="text-[var(--ink)]">
                 Expand 2nd AI substitute slot ({aiPool.coreFailureSubstitute || 'you'}) if DuckDuckGo fails or cools down
               </span>
             </label>
           )}
 
           {/* Tier 1 Priority Chain Ordering */}
-          <div className="space-y-1.5 pt-2 border-t border-neutral-900/10 dark:border-white/[0.07]">
-            <div className="text-xs font-medium text-neutral-800 dark:text-neutral-200">
+          <div className="space-y-1.5 pt-2 border-white/[0.07]">
+            <div className="text-xs font-medium text-[var(--ink)]">
               Tier-1 Keyless Priority Order
             </div>
             <ol className="space-y-1.5">
               {aiPool.tier1Chain.map((id, index) => (
                 <li
                   key={id}
-                  className="flex items-center justify-between gap-2 squircle-xs pharol-glass-inset px-3 py-1.5 text-xs"
+                  className="flex items-center justify-between gap-2 silk-well px-3 py-1.5 text-xs"
                 >
-                  <span className="font-mono text-neutral-900 dark:text-neutral-100">
+                  <span className="font-mono text-[var(--ink)]">
                     {index + 1}. {id}
                   </span>
                   <div className="flex items-center gap-1">
@@ -369,7 +374,7 @@ export function EnginesFallbackTab({
                       disabled={index === 0}
                       aria-label={`Move ${id} up`}
                       onClick={() => moveTier1(index, -1)}
-                      className="squircle-xs pharol-glass-chip p-1 disabled:opacity-30"
+                      className="silk-ctl silk-ctl-icon !h-7 !w-7 disabled:opacity-30"
                     >
                       <ArrowUp className="h-3 w-3" />
                     </button>
@@ -378,7 +383,7 @@ export function EnginesFallbackTab({
                       disabled={index === aiPool.tier1Chain.length - 1}
                       aria-label={`Move ${id} down`}
                       onClick={() => moveTier1(index, 1)}
-                      className="squircle-xs pharol-glass-chip p-1 disabled:opacity-30"
+                      className="silk-ctl silk-ctl-icon !h-7 !w-7 disabled:opacity-30"
                     >
                       <ArrowDown className="h-3 w-3" />
                     </button>
@@ -387,9 +392,9 @@ export function EnginesFallbackTab({
               ))}
             </ol>
           </div>
-        </OpticalAperture>
+        </div>
       ) : (
-        <div className="squircle-md pharol-glass-inset p-3.5 text-xs text-neutral-500 dark:text-neutral-400">
+        <div className="silk-well p-3.5 text-xs text-[var(--ink-faint)]">
           Videos runs exclusively against deterministic zero-AI APIs (YouTube &amp; Internet Archive).
         </div>
       )}

@@ -21,7 +21,7 @@ import {
 } from '@/lib/search-types';
 import { ReaderModeModal } from './ReaderModeModal';
 import { UnifiedAnswerBox } from './UnifiedAnswerBox';
-import { OpticalGlassPane, OpticalAperture } from './OpticalGlassPane';
+import { SilkTrack } from './SilkTrack';
 
 interface AcademiaPageViewProps {
   results: SearchResult[];
@@ -189,9 +189,10 @@ export function AcademiaPageView({
   }, [displayedResults, focusedIndex, activePaper]);
 
   return (
-    <div className="mx-auto max-w-7xl px-5 py-7 sm:px-8">
+    <div className="silk-shell py-7">
       {/* Search Header */}
-      <div className="mb-7">
+      <div className="mb-7 space-y-3">
+        <div className="silk-index">01 / Academia</div>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -199,10 +200,8 @@ export function AcademiaPageView({
           }}
           className="flex items-center gap-2.5 max-w-4xl"
         >
-          <div className="relative flex-1">
-            <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-neutral-400">
-              <Search className="h-4 w-4" />
-            </div>
+          <div className="silk-card silk-dock flex flex-1 items-center gap-2 px-4 py-1.5">
+            <Search className="h-4 w-4 shrink-0 text-[var(--ink-dim)]" />
             <input
               ref={searchInputRef}
               type="text"
@@ -210,13 +209,13 @@ export function AcademiaPageView({
               onChange={(e) => onUpdateQuery(e.target.value)}
               placeholder="Search OpenAlex, Europe PMC, CrossRef, arXiv, Semantic Scholar, INSPIRE-HEP, Exa..."
               aria-label="Search academic literature"
-              className="w-full squircle-md pharol-liquid-dock py-2 pl-10 pr-14 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-white/50 focus:outline-none focus:ring-2 focus:ring-sky-500/20 dark:text-neutral-100 dark:placeholder:text-neutral-400 transition-colors"
+              className="silk-input py-2 text-sm"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => onUpdateQuery('')}
-                className="absolute inset-y-0 right-0 flex items-center pr-3.5 text-xs text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200"
+                className="shrink-0 text-xs text-[var(--ink-dim)] hover:text-[var(--ink)]"
               >
                 Clear
               </button>
@@ -224,14 +223,18 @@ export function AcademiaPageView({
           </div>
           <button
             type="submit"
-            className="squircle-md pharol-liquid-btn px-5 py-2 text-sm font-medium shrink-0 whitespace-nowrap"
+            className="silk-ctl silk-ctl-md silk-tint-sapphire text-[var(--ink)] shrink-0 whitespace-nowrap"
           >
             Search Papers
           </button>
         </form>
 
         {/* Science Section tabs */}
-        <div className="flex items-center gap-2 mt-4 overflow-x-auto scrollbar-none text-[0.8125rem]">
+        <SilkTrack
+          className="max-w-full overflow-x-auto"
+          role="tablist"
+          aria-label="Scholarly work section"
+        >
           {sections.map((sec) => {
             const count =
               sec.id === 'all'
@@ -241,25 +244,26 @@ export function AcademiaPageView({
               <button
                 key={sec.id}
                 type="button"
+                role="tab"
+                aria-selected={sectionFilter === sec.id ? 'true' : 'false'}
                 onClick={() => {
                   setSectionOverride({ key: contextKey, value: sec.id });
                   setSourceOverride({ key: contextKey, value: 'all' });
                 }}
-                className={`squircle-sm px-4 py-1.5 font-medium transition-colors shrink-0 whitespace-nowrap ${
-                  sectionFilter === sec.id
-                    ? 'pharol-liquid-btn'
-                    : 'pharol-glass-chip text-neutral-700 dark:text-neutral-200'
-                }`}
+                className="silk-track-item"
               >
                 {sec.label} {results.length > 0 ? `(${count})` : ''}
               </button>
             );
           })}
-        </div>
+        </SilkTrack>
 
-        {/* Dynamic Repository source filter chips */}
+        {/* Dynamic Repository source filter track */}
         {results.length > 0 && (
-          <div className="flex items-center gap-1.5 mt-2.5 overflow-x-auto scrollbar-none text-[11px]">
+          <SilkTrack
+            className="max-w-full overflow-x-auto"
+            aria-label="Filter by repository source"
+          >
             {sources.map((src) => {
               const count =
                 src.id === 'all'
@@ -270,75 +274,68 @@ export function AcademiaPageView({
                 <button
                   key={src.id}
                   type="button"
+                  aria-current={sourceFilter === src.id ? 'true' : undefined}
                   onClick={() => setSourceOverride({ key: contextKey, value: src.id })}
-                  className={`squircle-xs px-3 py-1 transition-colors shrink-0 whitespace-nowrap ${
-                    sourceFilter === src.id
-                      ? 'pharol-glass-chip font-semibold text-neutral-950 dark:text-white ring-1 ring-neutral-900/20 dark:ring-sky-300/20'
-                      : 'text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200'
-                  }`}
+                  className="silk-track-item"
                 >
                   {src.label} ({count})
                 </button>
               );
             })}
-          </div>
+          </SilkTrack>
         )}
       </div>
 
       {/* Separated Concept Overview / Academic Wiki Card (explicitly isolated from paper rankings) */}
       {!loading && conceptOverview && (
-        <OpticalGlassPane
-          as="section"
-          iridescent
+        <section
           aria-label="Background Concept Reference"
-          className="mb-6 p-5 sm:p-6 text-left"
+          className="silk-card silk-card-lg mb-6 p-5 sm:p-6 text-left"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-neutral-900/10 dark:border-white/12 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 text-xs">
             <div className="flex items-center gap-2 min-w-0">
-              <Library className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
-              <span className="font-semibold text-neutral-900 dark:text-white">
+              <Library className="h-3.5 w-3.5 text-[var(--accent-primary)] shrink-0" />
+              <span className="silk-index">Reference</span>
+              <span className="font-semibold text-[var(--ink)]">
                 {conceptOverview.source}
               </span>
               {conceptOverview.taxonomy && conceptOverview.taxonomy.length > 0 && (
                 <>
-                  <span aria-hidden="true" className="text-neutral-400">·</span>
-                  <span className="truncate text-[11px] text-neutral-500 dark:text-neutral-400">
+                  <span aria-hidden="true" className="text-[var(--ink-faint)]">·</span>
+                  <span className="truncate text-[11px] text-[var(--ink-dim)]">
                     {conceptOverview.taxonomy.join(' › ')}
                   </span>
                 </>
               )}
             </div>
-            <span className="squircle-xs pharol-glass-chip px-2.5 py-0.5 text-[10px] font-mono text-neutral-600 dark:text-neutral-300 whitespace-nowrap">
+            <span className="silk-url text-[11px] text-[var(--ink-faint)] whitespace-nowrap">
               Background Concept Reference · Excluded from Paper Ranking
             </span>
           </div>
 
-          <div className="pt-4 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div className="pt-3 silk-hairline grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             <div className={conceptOverview.secondaryReference ? 'lg:col-span-8' : 'lg:col-span-12'}>
-              <h2 className="text-lg font-bold tracking-tight text-neutral-950 dark:text-white">
+              <h2 className="text-lg font-bold tracking-tight text-[var(--ink)]">
                 {conceptOverview.title}
               </h2>
-              <p className="mt-2 text-xs sm:text-[13px] text-neutral-700 dark:text-neutral-200 leading-relaxed line-clamp-4">
+              <p className="mt-2 text-xs sm:text-[13px] text-[var(--ink-dim)] leading-relaxed line-clamp-4">
                 {conceptOverview.summary}
               </p>
 
               {conceptOverview.attributes && conceptOverview.attributes.length > 0 && (
-                <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
+                <div className="mt-3 silk-well flex flex-wrap gap-x-4 gap-y-1.5 px-3.5 py-2.5 text-[11px] font-mono text-[var(--ink-dim)]">
                   {conceptOverview.attributes.map((attr, idx) => (
-                    <span
-                      key={idx}
-                      className="squircle-xs pharol-glass-inset px-2.5 py-0.5 text-neutral-700 dark:text-neutral-200 font-mono"
-                    >
-                      <span className="text-neutral-500 dark:text-neutral-400">{attr.label}: </span>
-                      <span className="font-semibold">{attr.value}</span>
+                    <span key={idx} className="whitespace-nowrap">
+                      <span className="text-[var(--ink-faint)]">{attr.label}: </span>
+                      <span className="font-semibold text-[var(--ink)]">{attr.value}</span>
                     </span>
                   ))}
                 </div>
               )}
 
               {conceptOverview.relatedConcepts && conceptOverview.relatedConcepts.length > 0 && (
-                <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
-                  <span className="text-neutral-500 dark:text-neutral-400 mr-1">Related topics:</span>
+                <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px]">
+                  <span className="silk-micro">Related topics</span>
                   {conceptOverview.relatedConcepts.map((kw, idx) => {
                     const label =
                       typeof kw === 'string'
@@ -355,7 +352,7 @@ export function AcademiaPageView({
                           onUpdateQuery(label);
                           onSearch(label);
                         }}
-                        className="squircle-xs pharol-glass-chip px-2.5 py-0.5 text-neutral-700 hover:text-neutral-950 dark:text-neutral-200 dark:hover:text-white transition-colors"
+                        className="text-[var(--ink-dim)] hover:text-[var(--accent-primary)] hover:underline transition-colors"
                       >
                         {label}
                       </button>
@@ -364,7 +361,7 @@ export function AcademiaPageView({
                 </div>
               )}
 
-              <div className="mt-3.5 flex items-center gap-4 text-xs">
+              <div className="mt-4 flex flex-wrap items-center gap-3 text-xs">
                 <button
                   type="button"
                   onClick={() =>
@@ -378,7 +375,7 @@ export function AcademiaPageView({
                       category: 'science',
                     })
                   }
-                  className="inline-flex items-center gap-1 font-medium text-neutral-900 hover:underline dark:text-neutral-100"
+                  className="silk-ctl silk-ctl-sm silk-tint-sapphire inline-flex items-center gap-1.5 font-medium text-[var(--ink)]"
                 >
                   <BookOpen className="h-3.5 w-3.5" />
                   <span>Read Full Concept Entry</span>
@@ -387,7 +384,7 @@ export function AcademiaPageView({
                   href={conceptOverview.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white hover:underline"
+                  className="inline-flex items-center gap-1 text-[var(--ink-dim)] hover:text-[var(--ink)] hover:underline"
                 >
                   <span>Open Reference</span>
                   <ExternalLink className="h-3 w-3" />
@@ -396,19 +393,19 @@ export function AcademiaPageView({
             </div>
 
             {conceptOverview.secondaryReference && (
-              <OpticalAperture density="text" className="lg:col-span-4 p-4 space-y-2">
-                <div className="text-[10px] font-mono uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+              <div className="lg:col-span-4 silk-well p-4 space-y-2">
+                <div className="silk-index">
                   {conceptOverview.secondaryReference.source}
                 </div>
-                <div className="text-sm font-semibold text-neutral-950 dark:text-white leading-snug">
+                <div className="text-sm font-semibold text-[var(--ink)] leading-snug">
                   {conceptOverview.secondaryReference.title}
                 </div>
                 {conceptOverview.secondaryReference.snippet && (
-                  <p className="text-[11px] text-neutral-600 dark:text-neutral-300 leading-relaxed line-clamp-3">
+                  <p className="text-[11px] text-[var(--ink-dim)] leading-relaxed line-clamp-3">
                     {conceptOverview.secondaryReference.snippet}
                   </p>
                 )}
-                <div className="pt-1 flex items-center gap-3 text-[11px]">
+                <div className="pt-1 flex flex-wrap items-center gap-3 text-[11px]">
                   <button
                     type="button"
                     onClick={() =>
@@ -422,7 +419,7 @@ export function AcademiaPageView({
                         category: 'science',
                       })
                     }
-                    className="font-medium text-neutral-900 hover:underline dark:text-neutral-100"
+                    className="silk-ctl silk-ctl-sm silk-tint-sapphire font-medium text-[var(--ink)]"
                   >
                     Read Preview
                   </button>
@@ -430,16 +427,16 @@ export function AcademiaPageView({
                     href={conceptOverview.secondaryReference.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-neutral-500 hover:text-neutral-900 dark:hover:text-white hover:underline"
+                    className="inline-flex items-center gap-1 text-[var(--ink-dim)] hover:text-[var(--ink)] hover:underline"
                   >
                     <span>SEP Entry</span>
                     <ExternalLink className="h-3 w-3" />
                   </a>
                 </div>
-              </OpticalAperture>
+              </div>
             )}
           </div>
-        </OpticalGlassPane>
+        </section>
       )}
 
       {!loading && results.length > 0 && (
@@ -467,18 +464,18 @@ export function AcademiaPageView({
       )}
 
       {loading ? (
-        <div className="squircle-xl pharol-liquid-glass px-5 sm:px-6 py-2 divide-y divide-neutral-900/10 dark:divide-white/[0.06]">
+        <div className="silk-card silk-card-lg px-5 sm:px-6 py-2 divide-y divide-white/[0.06]">
           {[1, 2, 3, 4].map((n) => (
             <div key={n} className="py-5 space-y-2.5 animate-pulse">
-              <div className="h-4 w-1/2 rounded bg-neutral-900/15 dark:bg-white/15" />
-              <div className="h-3.5 w-full rounded bg-neutral-900/10 dark:bg-white/10" />
-              <div className="h-3.5 w-4/5 rounded bg-neutral-900/10 dark:bg-white/10" />
+              <div className="h-4 w-1/2 rounded-full bg-white/15" />
+              <div className="h-3.5 w-full rounded-full bg-white/10" />
+              <div className="h-3.5 w-4/5 rounded-full bg-white/10" />
             </div>
           ))}
         </div>
       ) : displayedResults.length > 0 ? (
         <>
-          <main aria-label="Academic Results" className="squircle-xl pharol-liquid-glass px-5 sm:px-6 py-2 divide-y divide-neutral-900/10 dark:divide-white/[0.06]">
+          <main aria-label="Academic Results" className="silk-card silk-card-lg px-5 sm:px-6 py-1">
             {displayedResults.map((paper, idx) => {
               const sec = inferScienceSection(paper);
               return (
@@ -487,42 +484,44 @@ export function AcademiaPageView({
                   data-paper-index={idx}
                   onClick={() => setFocusedIndex(idx)}
                   className={`py-5 text-left transition-colors ${
+                    idx > 0 ? 'silk-hairline' : ''
+                  } ${
                     focusedIndex === idx
-                      ? 'bg-white/50 dark:bg-white/10 -mx-3 px-3 rounded-2xl ring-1 ring-neutral-900/15 dark:ring-sky-300/20'
+                      ? 'bg-white/[0.045] -mx-3 px-3 rounded-2xl ring-1 ring-[var(--accent-primary)]/25'
                       : ''
                   }`}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-500 dark:text-neutral-400 mb-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-dim)] mb-1.5">
                     <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
-                      <span className="font-semibold text-neutral-700 dark:text-neutral-300">
+                      <span className="font-semibold text-[var(--accent-warm)]">
                         {paper.engine}
                       </span>
                       {sec !== 'papers' && (
-                        <span className="squircle-xs pharol-glass-inset px-2 py-0.5 text-[10px] uppercase tracking-wide text-neutral-600 dark:text-neutral-300">
+                        <span className="silk-micro">
                           {sec === 'preprints' ? 'Preprint' : 'Dataset'}
                         </span>
                       )}
                       {paper.publishedDate && (
                         <>
-                          <span aria-hidden="true">·</span>
+                          <span aria-hidden="true" className="text-[var(--ink-faint)]">·</span>
                           <span className="tabular-nums">{paper.publishedDate}</span>
                         </>
                       )}
                       {paper.doi && (
                         <>
-                          <span aria-hidden="true">·</span>
+                          <span aria-hidden="true" className="text-[var(--ink-faint)]">·</span>
                           <span>DOI: {paper.doi}</span>
                         </>
                       )}
                     </div>
                     {paper.citations !== undefined && (
-                      <span className="text-[11px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400">
+                      <span className="silk-url tabular-nums text-[var(--ink-faint)]">
                         {paper.citations.toLocaleString()} citations
                       </span>
                     )}
                   </div>
 
-                  <h3 className="text-[1.1875rem] font-semibold text-neutral-950 dark:text-white leading-snug">
+                  <h3 className="text-[1.1875rem] font-semibold text-[var(--ink)] leading-snug">
                     <a
                       href={paper.url}
                       target="_blank"
@@ -534,7 +533,7 @@ export function AcademiaPageView({
                   </h3>
 
                   {Boolean(paper.authors?.length || paper.journal) && (
-                    <div className="mt-1.5 text-[0.8125rem] text-neutral-500 dark:text-neutral-400">
+                    <div className="mt-1.5 text-[0.8125rem] text-[var(--ink-dim)]">
                       {paper.authors && paper.authors.length > 0 && (
                         <span>{paper.authors.join(', ')}</span>
                       )}
@@ -546,22 +545,22 @@ export function AcademiaPageView({
                   )}
 
                   {paper.tldr && (
-                    <div className="mt-2.5 rounded-2xl pharol-glass-inset px-4 py-2.5 text-[0.8125rem] text-neutral-800 dark:text-neutral-200 flex items-start gap-2">
-                      <Sparkles className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                    <div className="mt-2.5 silk-well px-4 py-2.5 text-[0.8125rem] text-[var(--ink-dim)] flex items-start gap-2">
+                      <Sparkles className="h-4 w-4 text-[var(--accent-signal)] shrink-0 mt-0.5" />
                       <span>
-                        <strong className="font-semibold">TL;DR:</strong> {paper.tldr}
+                        <strong className="font-semibold text-[var(--ink)]">TL;DR:</strong> {paper.tldr}
                       </span>
                     </div>
                   )}
 
-                  <p className="mt-2 text-[0.9375rem] text-neutral-600 dark:text-neutral-300 leading-[1.6] [text-wrap:pretty] line-clamp-3">
+                  <p className="mt-2 text-[0.9375rem] text-[var(--ink-dim)] leading-[1.6] [text-wrap:pretty] line-clamp-3">
                     {paper.snippet}
                   </p>
 
-                  <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-neutral-500 dark:text-neutral-400">
+                  <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-[var(--ink-dim)]">
                     <button
                       onClick={() => setActivePaper(paper)}
-                      className="inline-flex items-center gap-1 font-medium text-neutral-800 hover:underline dark:text-neutral-200"
+                      className="inline-flex items-center gap-1 font-medium text-[var(--ink)] hover:underline"
                     >
                       <BookOpen className="h-3.5 w-3.5" />
                       <span>Read Preview</span>
@@ -572,7 +571,7 @@ export function AcademiaPageView({
                         href={paper.pdfUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 font-medium text-neutral-800 hover:underline dark:text-neutral-200"
+                        className="inline-flex items-center gap-1 font-medium text-[var(--ink)] hover:underline"
                       >
                         <Download className="h-3.5 w-3.5" />
                         <span>PDF</span>
@@ -581,12 +580,12 @@ export function AcademiaPageView({
 
                     <button
                       onClick={() => handleCopyCitation(paper)}
-                      className="inline-flex items-center gap-1 hover:text-neutral-900 dark:hover:text-white"
+                      className="inline-flex items-center gap-1 hover:text-[var(--ink)]"
                     >
                       {copiedId === paper.id ? (
                         <>
-                          <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                          <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                          <Check className="h-3.5 w-3.5 text-[var(--accent-signal)]" />
+                          <span className="text-[var(--accent-signal)] font-medium">
                             Copied
                           </span>
                         </>
@@ -600,8 +599,8 @@ export function AcademiaPageView({
 
                     <button
                       onClick={() => onToggleBookmark(paper)}
-                      className={`inline-flex items-center gap-1 hover:text-neutral-900 dark:hover:text-white ${
-                        isBookmarked(paper.url) ? 'font-medium text-neutral-950 dark:text-white' : ''
+                      className={`inline-flex items-center gap-1 hover:text-[var(--ink)] ${
+                        isBookmarked(paper.url) ? 'font-medium text-[var(--accent-primary)]' : ''
                       }`}
                     >
                       <Bookmark
@@ -614,7 +613,7 @@ export function AcademiaPageView({
                       href={paper.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="ml-auto inline-flex items-center gap-1 text-[11px] hover:underline hover:text-neutral-900 dark:hover:text-white"
+                      className="ml-auto inline-flex items-center gap-1 text-[11px] hover:underline hover:text-[var(--ink)]"
                     >
                       <span>Publisher</span>
                       <ExternalLink className="h-3 w-3" />
@@ -631,7 +630,7 @@ export function AcademiaPageView({
                 type="button"
                 onClick={onLoadMore}
                 disabled={loadingMore}
-                className="inline-flex items-center gap-2 squircle-sm pharol-glass-chip px-5 py-2.5 text-xs font-medium text-neutral-800 disabled:opacity-60 dark:text-neutral-100"
+                className="silk-ctl silk-ctl-md inline-flex items-center gap-2 text-[var(--ink)] disabled:opacity-60"
               >
                 <ChevronDown className="h-3.5 w-3.5" />
                 <span>{loadingMore ? 'Loading more papers...' : 'Load More Papers'}</span>
@@ -640,7 +639,7 @@ export function AcademiaPageView({
           )}
         </>
       ) : (
-        <div className="squircle-xl pharol-liquid-glass p-12 text-center text-xs text-neutral-500 dark:text-neutral-400">
+        <div className="silk-card silk-card-lg p-12 text-center text-sm text-[var(--ink-dim)]">
           No scholarly papers found in this filter. Try switching to All Scholarly Works or refining your query.
         </div>
       )}

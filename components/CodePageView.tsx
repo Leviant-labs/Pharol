@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { CodeSection, SearchResult } from '@/lib/search-types';
 import { ReaderModeModal } from './ReaderModeModal';
-import { OpticalGlassPane, OpticalAperture } from './OpticalGlassPane';
+import { SilkTrack } from './SilkTrack';
 
 interface CodePageViewProps {
   results: SearchResult[];
@@ -174,8 +174,9 @@ export function CodePageView({
   };
 
   return (
-    <div className="mx-auto max-w-7xl px-5 py-7 sm:px-8">
-      <div className="mb-7">
+    <div className="silk-shell py-7">
+      <div className="mb-7 space-y-3">
+        <div className="silk-index">01 / Code</div>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -183,10 +184,8 @@ export function CodePageView({
           }}
           className="flex items-center gap-2.5 max-w-4xl"
         >
-          <div className="relative flex-1">
-            <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-neutral-400">
-              <Search className="h-4 w-4" />
-            </div>
+          <div className="silk-card silk-dock flex flex-1 items-center gap-2 px-4 py-1.5">
+            <Search className="h-4 w-4 shrink-0 text-[var(--ink-dim)]" />
             <input
               ref={searchInputRef}
               type="text"
@@ -194,13 +193,13 @@ export function CodePageView({
               onChange={(e) => onUpdateQuery(e.target.value)}
               placeholder="Search GitHub, grep.app, Parallel, Exa, Context7, DeepWiki, npm/PyPI/Crates..."
               aria-label="Search code"
-              className="w-full squircle-md pharol-liquid-dock py-2 pl-10 pr-14 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-white/50 focus:outline-none focus:ring-2 focus:ring-sky-500/20 dark:text-neutral-100 dark:placeholder:text-neutral-400 transition-colors"
+              className="silk-input py-2 text-sm"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => onUpdateQuery('')}
-                className="absolute inset-y-0 right-0 flex items-center pr-3.5 text-xs text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200"
+                className="shrink-0 text-xs text-[var(--ink-dim)] hover:text-[var(--ink)]"
               >
                 Clear
               </button>
@@ -208,13 +207,17 @@ export function CodePageView({
           </div>
           <button
             type="submit"
-            className="squircle-md pharol-liquid-btn px-5 py-2 text-sm font-medium shrink-0 whitespace-nowrap"
+            className="silk-ctl silk-ctl-md silk-tint-sapphire text-[var(--ink)] shrink-0 whitespace-nowrap"
           >
             Search Code
           </button>
         </form>
 
-        <div className="flex items-center gap-2 mt-4 text-[0.8125rem] overflow-x-auto scrollbar-none">
+        <SilkTrack
+          className="max-w-full overflow-x-auto"
+          role="tablist"
+          aria-label="Code result section"
+        >
           {sections.map((f) => {
             const count =
               f.id === 'all'
@@ -224,32 +227,30 @@ export function CodePageView({
               <button
                 key={f.id}
                 type="button"
+                role="tab"
+                aria-selected={section === f.id ? 'true' : 'false'}
                 onClick={() => setSectionOverride({ key: contextKey, value: f.id })}
-                className={`squircle-sm px-4 py-1.5 font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  section === f.id
-                    ? 'pharol-liquid-btn'
-                    : 'pharol-glass-chip text-neutral-700 dark:text-neutral-200'
-                }`}
+                className="silk-track-item"
               >
                 {f.label} {results.length > 0 ? `(${count})` : ''}
               </button>
             );
           })}
-        </div>
+        </SilkTrack>
       </div>
 
       {loading ? (
-        <div className="squircle-xl pharol-liquid-glass px-5 sm:px-6 py-2 divide-y divide-neutral-900/10 dark:divide-white/[0.06]">
+        <div className="silk-card silk-card-lg px-5 sm:px-6 py-2 divide-y divide-white/[0.06]">
           {[1, 2, 3, 4].map((n) => (
             <div key={n} className="py-5 space-y-2.5 animate-pulse">
-              <div className="h-4 w-1/3 rounded bg-neutral-900/15 dark:bg-white/15" />
-              <div className="h-3.5 w-full rounded bg-neutral-900/10 dark:bg-white/10" />
+              <div className="h-4 w-1/3 rounded-full bg-white/15" />
+              <div className="h-3.5 w-full rounded-full bg-white/10" />
             </div>
           ))}
         </div>
       ) : displayedResults.length > 0 ? (
         <>
-          <OpticalGlassPane className="px-4 sm:px-6 py-3">
+          <div className="silk-card silk-card-lg px-4 sm:px-6 py-3">
             <div className="space-y-1">
             {displayedResults.map((item, idx) => {
               const sec = inferCodeSection(item);
@@ -262,27 +263,27 @@ export function CodePageView({
                   onClick={() => setFocusedIndex(idx)}
                   className={`rounded-2xl px-3.5 py-4 text-left transition-colors ${
                     focusedIndex === idx
-                      ? 'bg-white/55 dark:bg-white/[0.07] ring-1 ring-sky-500/25 dark:ring-sky-400/30'
-                      : 'hover:bg-neutral-900/[0.035] dark:hover:bg-white/[0.035]'
+                      ? 'bg-white/[0.06] ring-1 ring-[var(--accent-primary)]/30'
+                      : 'hover:bg-white/[0.035]'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 text-xs text-neutral-500 dark:text-neutral-400 mb-1">
-                    <span className="font-mono text-[11px] truncate">{item.displayedUrl}</span>
+                  <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-dim)] mb-1">
+                    <span className="silk-url truncate text-[var(--accent-primary)]">{item.displayedUrl}</span>
                     <div className="flex items-center gap-2 text-[11px] shrink-0">
-                      <span className="squircle-xs pharol-glass-inset px-2 py-0.5 text-[10px] text-neutral-600 dark:text-neutral-300">
+                      <span className="silk-micro">
                         {sectionBadgeLabel[sec]}
                       </span>
                       <span className="font-mono">{item.engine}</span>
                       {item.publishedDate && (
                         <>
-                          <span aria-hidden="true">·</span>
+                          <span aria-hidden="true" className="text-[var(--ink-faint)]">·</span>
                           <span>{item.publishedDate}</span>
                         </>
                       )}
                     </div>
                   </div>
 
-                  <h3 className="text-[1.1875rem] font-semibold text-neutral-950 dark:text-white leading-snug">
+                  <h3 className="text-[1.1875rem] font-semibold text-[var(--ink)] leading-snug">
                     <a
                       href={item.url}
                       target="_blank"
@@ -293,37 +294,35 @@ export function CodePageView({
                     </a>
                   </h3>
 
-                  <p className="mt-1.5 text-[0.9375rem] text-neutral-600 dark:text-neutral-300 leading-[1.6] [text-wrap:pretty]">
+                  <p className="mt-1.5 text-[0.9375rem] text-[var(--ink-dim)] leading-[1.6] [text-wrap:pretty]">
                     {item.snippet}
                   </p>
 
-                  {/* Package install command aperture */}
+                  {/* Package install command control */}
                   {item.installCommand && (
                     <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                      <OpticalAperture density="display" radius={10} className="inline-flex">
-                        <button
-                          type="button"
-                          onClick={() => handleCopy(item.installCommand!, `pkg-${item.id}`)}
-                          className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-mono text-neutral-800 dark:text-[#eef3f8] transition-colors"
-                        >
-                          <Package className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
-                          <span>{item.installCommand}</span>
-                          {copiedId === `pkg-${item.id}` ? (
-                            <Check className="h-3 w-3 text-emerald-500" />
-                          ) : (
-                            <Copy className="h-3 w-3 text-neutral-400" />
-                          )}
-                        </button>
-                      </OpticalAperture>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(item.installCommand!, `pkg-${item.id}`)}
+                        className="silk-ctl silk-ctl-sm max-w-full font-mono text-xs text-[var(--ink)]"
+                      >
+                        <Package className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" />
+                        <span className="break-all text-left">{item.installCommand}</span>
+                        {copiedId === `pkg-${item.id}` ? (
+                          <Check className="h-3 w-3 shrink-0 text-[var(--accent-signal)]" />
+                        ) : (
+                          <Copy className="h-3 w-3 shrink-0 text-[var(--ink-dim)]" />
+                        )}
+                      </button>
                       {item.version && (
-                        <span className="text-[11px] font-mono text-neutral-500 dark:text-neutral-400">
+                        <span className="silk-url text-[11px] text-[var(--ink-faint)]">
                           v{item.version}
                         </span>
                       )}
                     </div>
                   )}
 
-                  {/* Quick Repo Wiki & MCP Companion Chips */}
+                  {/* Quick Repo Wiki & MCP Companion Actions */}
                   {(item.wikiUrls || item.mcpUrl) && (
                     <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
                       {item.wikiUrls?.deepwiki && (
@@ -337,16 +336,16 @@ export function CodePageView({
                                 url: item.wikiUrls!.deepwiki!,
                               })
                             }
-                            className="inline-flex items-center gap-1 squircle-xs pharol-glass-chip px-2.5 py-1 font-medium text-neutral-800 dark:text-neutral-100"
+                            className="silk-ctl silk-ctl-sm silk-tint-sapphire inline-flex items-center gap-1 font-medium text-[11px] text-[var(--ink)]"
                           >
-                            <FileCode2 className="h-3 w-3 text-sky-600 dark:text-sky-400" />
+                            <FileCode2 className="h-3 w-3 text-[var(--accent-primary)]" />
                             <span>DeepWiki Preview</span>
                           </button>
                           <a
                             href={item.wikiUrls.deepwiki}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 squircle-xs pharol-glass-inset px-2.5 py-1 text-neutral-700 hover:text-neutral-950 dark:text-neutral-300 dark:hover:text-white"
+                            className="silk-ctl silk-ctl-sm inline-flex items-center gap-1 text-[11px] text-[var(--ink-dim)] hover:text-[var(--ink)]"
                           >
                             <span>DeepWiki</span>
                             <ExternalLink className="h-2.5 w-2.5" />
@@ -359,7 +358,7 @@ export function CodePageView({
                           href={item.wikiUrls.googleCodeWiki}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 squircle-xs pharol-glass-inset px-2.5 py-1 text-neutral-700 hover:text-neutral-950 dark:text-neutral-300 dark:hover:text-white"
+                          className="silk-ctl silk-ctl-sm inline-flex items-center gap-1 text-[11px] text-[var(--ink-dim)] hover:text-[var(--ink)]"
                         >
                           <span>Google Code Wiki</span>
                           <ExternalLink className="h-2.5 w-2.5" />
@@ -371,7 +370,7 @@ export function CodePageView({
                           href={item.wikiUrls.openDeepWiki}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 squircle-xs pharol-glass-inset px-2.5 py-1 text-emerald-700 dark:text-emerald-300 hover:underline"
+                          className="silk-ctl silk-ctl-sm silk-tint-jade inline-flex items-center gap-1 text-[11px] text-[var(--ink)]"
                         >
                           <span>OpenDeepWiki</span>
                           <ExternalLink className="h-2.5 w-2.5" />
@@ -382,19 +381,19 @@ export function CodePageView({
                         <button
                           type="button"
                           onClick={() => handleCopy(item.mcpUrl!, `mcp-${item.id}`)}
-                          className="inline-flex items-center gap-1 squircle-xs pharol-glass-chip px-2.5 py-1 font-mono text-neutral-700 dark:text-neutral-200"
+                          className="silk-ctl silk-ctl-sm inline-flex items-center gap-1 font-mono text-[11px] text-[var(--ink-dim)] hover:text-[var(--ink)]"
                           title={`Copy GitMCP endpoint: ${item.mcpUrl}`}
                         >
                           {copiedId === `mcp-${item.id}` ? (
                             <>
-                              <Check className="h-3 w-3 text-emerald-500" />
-                              <span className="text-emerald-600 dark:text-emerald-400">
+                              <Check className="h-3 w-3 text-[var(--accent-signal)]" />
+                              <span className="text-[var(--accent-signal)]">
                                 Copied GitMCP
                               </span>
                             </>
                           ) : (
                             <>
-                              <Terminal className="h-3 w-3 text-neutral-400" />
+                              <Terminal className="h-3 w-3 text-[var(--accent-primary)]" />
                               <span>Copy GitMCP</span>
                             </>
                           )}
@@ -403,7 +402,7 @@ export function CodePageView({
                     </div>
                   )}
 
-                  <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-neutral-500 dark:text-neutral-400">
+                  <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-[var(--ink-dim)]">
                     {isGH && (
                       <div className="flex items-center gap-3 font-mono text-[11px]">
                         {item.stars !== undefined && (
@@ -424,15 +423,15 @@ export function CodePageView({
                     )}
 
                     {isSO && item.tags && item.tags.length > 0 && (
-                      <span className="font-mono text-[11px] text-neutral-500">
+                      <span className="font-mono text-[11px] text-[var(--ink-faint)]">
                         {item.tags.slice(0, 4).join(' · ')}
                       </span>
                     )}
 
-                    <div className="ml-auto flex items-center gap-3">
+                    <div className="ml-auto flex flex-wrap items-center gap-3">
                       <button
                         onClick={() => setActiveCodeItem(item)}
-                        className="inline-flex items-center gap-1 font-medium text-neutral-800 hover:underline dark:text-neutral-200"
+                        className="inline-flex items-center gap-1 font-medium text-[var(--ink)] hover:underline"
                       >
                         <BookOpen className="h-3.5 w-3.5" />
                         <span>Preview</span>
@@ -440,8 +439,8 @@ export function CodePageView({
 
                       <button
                         onClick={() => onToggleBookmark(item)}
-                        className={`inline-flex items-center gap-1 hover:text-neutral-900 dark:hover:text-white ${
-                          isBookmarked(item.url) ? 'font-medium text-neutral-950 dark:text-white' : ''
+                        className={`inline-flex items-center gap-1 hover:text-[var(--ink)] ${
+                          isBookmarked(item.url) ? 'font-medium text-[var(--accent-primary)]' : ''
                         }`}
                       >
                         <Bookmark
@@ -452,12 +451,12 @@ export function CodePageView({
 
                       <button
                         onClick={() => handleCopy(item.url, item.id)}
-                        className="inline-flex items-center gap-1 hover:text-neutral-900 dark:hover:text-white"
+                        className="inline-flex items-center gap-1 hover:text-[var(--ink)]"
                       >
                         {copiedId === item.id ? (
                           <>
-                            <Check className="h-3.5 w-3.5 text-emerald-600" />
-                            <span>Copied</span>
+                            <Check className="h-3.5 w-3.5 text-[var(--accent-signal)]" />
+                            <span className="text-[var(--accent-signal)]">Copied</span>
                           </>
                         ) : (
                           <>
@@ -471,7 +470,7 @@ export function CodePageView({
                         href={item.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[11px] hover:underline"
+                        className="inline-flex items-center gap-1 text-[11px] hover:underline hover:text-[var(--ink)]"
                       >
                         <span>Open</span>
                         <ExternalLink className="h-3 w-3" />
@@ -482,7 +481,7 @@ export function CodePageView({
               );
             })}
             </div>
-          </OpticalGlassPane>
+          </div>
 
           {hasMore && (
             <div className="pt-6 pb-2 flex justify-center">
@@ -490,7 +489,7 @@ export function CodePageView({
                 type="button"
                 onClick={onLoadMore}
                 disabled={loadingMore}
-                className="inline-flex items-center gap-2 squircle-sm pharol-glass-chip px-5 py-2.5 text-xs font-medium text-neutral-800 disabled:opacity-60 dark:text-neutral-100"
+                className="silk-ctl silk-ctl-md inline-flex items-center gap-2 text-[var(--ink)] disabled:opacity-60"
               >
                 <ChevronDown className="h-3.5 w-3.5" />
                 <span>{loadingMore ? 'Loading more results...' : 'Load More Code Results'}</span>
@@ -499,7 +498,7 @@ export function CodePageView({
           )}
         </>
       ) : (
-        <div className="squircle-xl pharol-liquid-glass p-12 text-center text-xs text-neutral-500 dark:text-neutral-400">
+        <div className="silk-card silk-card-lg p-12 text-center text-sm text-[var(--ink-dim)]">
           No results in this code section. Switch to All or broaden your query.
         </div>
       )}

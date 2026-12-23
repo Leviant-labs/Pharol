@@ -249,7 +249,7 @@ npm install -g @leviant-labs/pharol-cli
 # Or run the MCP server directly without a global install:
 # npx -y @leviant-labs/pharol-cli mcp
 # Or install from the GitHub Release tarball:
-# npm install -g https://github.com/Leviant-labs/Pharol/releases/download/v0.2.3/leviant-labs-pharol-cli-0.2.3.tgz
+# npm install -g https://github.com/Leviant-labs/Pharol/releases/download/v0.3.0/leviant-labs-pharol-cli-0.3.0.tgz
 ```
 
 **From a source checkout:**

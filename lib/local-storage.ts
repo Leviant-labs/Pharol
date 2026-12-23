@@ -160,7 +160,7 @@ export function getStoredColorTheme(): ColorTheme {
   if (typeof window === 'undefined') return 'slate';
   try {
     const val = localStorage.getItem(COLOR_THEME_KEY) as ColorTheme;
-    if (val === 'blue' || val === 'green') return val;
+    if (val === 'blue' || val === 'green' || val === 'google' || val === 'sunset') return val;
     return 'slate';
   } catch {
     return 'slate';
@@ -171,6 +171,29 @@ export function setStoredColorTheme(theme: ColorTheme): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(COLOR_THEME_KEY, theme);
+  } catch {
+    // ignore
+  }
+}
+
+const CUSTOM_PALETTE_KEY = 'pharol_custom_palette';
+
+export function getStoredCustomPalette(): Partial<Record<ColorTheme, { planeA: string; planeB: string; poolC: string; poolD: string }>> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(CUSTOM_PALETTE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function setStoredCustomPalette(
+  overrides: Partial<Record<ColorTheme, { planeA: string; planeB: string; poolC: string; poolD: string }>>
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(CUSTOM_PALETTE_KEY, JSON.stringify(overrides));
   } catch {
     // ignore
   }

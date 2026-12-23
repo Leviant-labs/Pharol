@@ -9,7 +9,6 @@ import {
   type FusionMethod,
   type SearchProfile,
 } from '@/lib/search/profile-schema';
-import { OpticalAperture } from '../OpticalGlassPane';
 
 interface RankingFusionTabProps {
   profile: SearchProfile;
@@ -84,8 +83,8 @@ export function RankingFusionTab({
     <div className="space-y-5">
       {/* Fusion Method Selector */}
       <div className="space-y-2">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-          <Sliders className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)]">
+          <Sliders className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
           <span>Fusion Method</span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -101,10 +100,8 @@ export function RankingFusionTab({
                     fusion: { ...profile.fusion, method },
                   })
                 }
-                className={`text-left squircle-md p-3 transition-all ${
-                  active
-                    ? 'pharol-liquid-btn'
-                    : 'pharol-glass-inset text-neutral-700 dark:text-neutral-200 hover:ring-1 hover:ring-sky-400/25'
+                className={`text-left silk-card silk-card-sm p-3 transition-colors text-[var(--ink)] ${
+                  active ? 'silk-tint-sapphire' : ''
                 }`}
               >
                 <div className="text-xs font-semibold">{FUSION_INFO[method].label}</div>
@@ -118,15 +115,15 @@ export function RankingFusionTab({
       </div>
 
       {/* RRF K Parameter */}
-      <div className="flex flex-wrap items-center justify-between gap-3 squircle-md pharol-glass-inset p-3.5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 silk-well p-3.5 text-xs">
         <div>
           <label
             htmlFor="fusion-rrf-k"
-            className="font-semibold text-neutral-900 dark:text-neutral-100"
+            className="font-semibold text-[var(--ink)]"
           >
             RRF Rank Smoothing Constant (k)
           </label>
-          <p className="text-[0.75rem] text-neutral-500 dark:text-neutral-400">
+          <p className="text-[0.75rem] text-[var(--ink-faint)]">
             Lower values sharpen top-rank concentration; higher values flatten rank curves (default 60).
           </p>
         </div>
@@ -146,38 +143,38 @@ export function RankingFusionTab({
               });
             }
           }}
-          className="w-24 squircle-sm pharol-glass-inset px-3 py-1.5 text-xs font-mono text-right text-neutral-900 dark:text-neutral-100"
+          className="w-24 silk-well silk-input rounded-full px-3 py-1.5 [color-scheme:dark] text-xs font-mono text-right text-[var(--ink)]"
         />
       </div>
 
       {/* Per-Engine Multiplier Weights */}
-      <OpticalAperture density="text" className="p-4 space-y-3">
+      <div className="silk-well p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+          <h2 className="text-xs font-semibold text-[var(--ink)]">
             Engine Authority Weights
           </h2>
           <button
             type="button"
             onClick={resetAllWeights}
-            className="inline-flex items-center gap-1 squircle-xs pharol-glass-chip px-2.5 py-1 text-[0.75rem] text-neutral-700 dark:text-neutral-200"
+            className="inline-flex items-center gap-1 silk-ctl silk-ctl-sm text-[0.75rem] text-[var(--ink)]"
           >
             <RotateCcw className="h-3 w-3" />
             <span>Reset weights</span>
           </button>
         </div>
 
-        <div className="max-h-72 overflow-y-auto optical-scroll pr-1 space-y-2">
+        <div className="max-h-72 overflow-y-auto pr-1 space-y-2">
           {weightEntries.map((entry) => (
             <div
               key={entry.id}
-              className="flex items-center justify-between gap-3 squircle-xs pharol-glass-inset px-3 py-2 text-xs"
+              className="flex items-center justify-between gap-3 silk-well px-3 py-2 text-xs"
             >
               <label
                 htmlFor={`weight-${entry.id}`}
-                className="min-w-0 flex-1 truncate text-neutral-800 dark:text-neutral-200"
+                className="min-w-0 flex-1 truncate text-[var(--ink)]"
               >
                 {entry.label}{' '}
-                <span className="font-mono text-[0.6875rem] text-neutral-400">
+                <span className="font-mono text-[0.6875rem] text-[var(--ink-faint)]">
                   ({entry.id})
                 </span>
               </label>
@@ -191,16 +188,16 @@ export function RankingFusionTab({
                   step={0.05}
                   value={entry.value}
                   onChange={(e) => updateWeight(entry.id, Number(e.target.value))}
-                  className="w-24 sm:w-32 accent-sky-500"
+                  className="w-24 sm:w-32 accent-[var(--accent-primary)]"
                 />
-                <span className="w-10 text-right font-mono tabular-nums text-neutral-900 dark:text-neutral-100">
+                <span className="w-10 text-right font-mono tabular-nums text-[var(--ink)]">
                   {entry.value.toFixed(2)}
                 </span>
               </div>
             </div>
           ))}
         </div>
-      </OpticalAperture>
+      </div>
     </div>
   );
 }

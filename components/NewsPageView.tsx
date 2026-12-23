@@ -17,6 +17,7 @@ import {
   filterNewsByAccess,
 } from '@/lib/search-engine';
 import { ReaderModeModal } from './ReaderModeModal';
+import { SilkTrack } from './SilkTrack';
 
 interface NewsPageViewProps {
   newsItems: SearchResult[];
@@ -73,22 +74,23 @@ export function NewsPageView({
   ];
 
   return (
-    <div className="mx-auto max-w-7xl px-5 py-7 sm:px-8">
+    <div className="silk-shell py-7">
       {/* Editorial News Header */}
-      <div className="mb-8 border-b border-neutral-900/10 dark:border-white/[0.08] pb-6">
+      <header className="silk-card silk-card-lg p-5 sm:p-7 mb-7">
+        <div className="silk-index mb-2">01 / News</div>
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
-            <h1 className="text-3xl font-bold tracking-tight text-neutral-950 dark:text-white [text-wrap:balance]">
+            <h1 className="text-3xl font-bold tracking-tight text-[var(--ink)] [text-wrap:balance]">
               Direct News Wire
             </h1>
-            <p className="mt-1.5 text-sm text-neutral-500 dark:text-neutral-400">
+            <p className="mt-1.5 max-w-3xl text-sm text-[var(--ink-dim)]">
               Aggregated across regional &amp; global wires (BBC, NPR, The Guardian, Ars Technica, RTP, Observador, ECO, Notícias ao Minuto), localized Google News RSS, Substack, TinyFish AI search, DuckDuckGo News &amp; Bing News · Direct publisher URLs
             </p>
           </div>
-          <div className="flex items-center gap-3 font-mono text-[0.8125rem] text-neutral-500 dark:text-neutral-400 tabular-nums shrink-0 whitespace-nowrap">
+          <div className="silk-url flex items-center gap-2 text-[0.8125rem] text-[var(--ink-dim)] shrink-0 whitespace-nowrap">
             {activeRegion && activeRegion !== 'auto' && (
               <>
-                <span className="text-xs text-sky-700 dark:text-sky-400">{activeRegion}</span>
+                <span className="text-[var(--accent-primary)]">{activeRegion}</span>
                 <span aria-hidden="true">·</span>
               </>
             )}
@@ -96,7 +98,7 @@ export function NewsPageView({
             {accessFilter !== 'all' && hiddenSubscriptionCount > 0 && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="text-xs text-neutral-400">
+                <span className="text-[var(--ink-faint)]">
                   {hiddenSubscriptionCount} subscription gated hidden
                 </span>
               </>
@@ -111,23 +113,21 @@ export function NewsPageView({
           }}
           className="mt-5 flex items-center gap-2.5 max-w-3xl"
         >
-          <div className="relative flex-1">
-            <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-neutral-400">
-              <Search className="h-4 w-4" />
-            </div>
+          <div className="silk-card silk-dock flex flex-1 items-center gap-2 px-4 py-1.5">
+            <Search className="h-4 w-4 shrink-0 text-[var(--ink-dim)]" />
             <input
               type="text"
               value={query}
               onChange={(e) => onUpdateQuery(e.target.value)}
               placeholder="Search breaking stories, publishers, or topics..."
               aria-label="Search news"
-              className="w-full squircle-md pharol-liquid-dock py-2 pl-10 pr-14 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-white/50 focus:outline-none focus:ring-2 focus:ring-sky-500/20 dark:text-neutral-100 dark:placeholder:text-neutral-400 transition-colors"
+              className="silk-input py-2 text-sm"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => onUpdateQuery('')}
-                className="absolute inset-y-0 right-0 flex items-center pr-3.5 text-xs text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200"
+                className="shrink-0 text-xs text-[var(--ink-dim)] hover:text-[var(--ink)]"
               >
                 Clear
               </button>
@@ -135,47 +135,41 @@ export function NewsPageView({
           </div>
           <button
             type="submit"
-            className="squircle-md pharol-liquid-btn px-5 py-2 text-sm font-medium shrink-0 whitespace-nowrap"
+            className="silk-ctl silk-ctl-md silk-tint-sapphire text-[var(--ink)] shrink-0 whitespace-nowrap"
           >
             Search News
           </button>
         </form>
 
         {/* Segmented Topic + Access Filter Row */}
-        <div className="flex flex-wrap items-center justify-between gap-3 mt-5 text-[0.8125rem]">
-          <div className="flex items-center gap-2 overflow-x-auto scrollbar-none">
-            <button
-              onClick={() => setActiveTopicFilter(null)}
-              className={`squircle-sm px-4 py-1.5 font-medium transition-colors shrink-0 whitespace-nowrap ${
-                activeTopicFilter === null
-                  ? 'pharol-liquid-btn'
-                  : 'pharol-glass-chip text-neutral-700 dark:text-neutral-200'
-              }`}
-            >
-              All ({filteredNews.length})
-            </button>
-            {clusters.map((c) => (
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 text-[0.8125rem]">
+          <div className="min-w-0 max-w-full overflow-x-auto scrollbar-none">
+            <SilkTrack role="group" aria-label="Filter by topic">
               <button
-                key={c.topic}
-                onClick={() =>
-                  setActiveTopicFilter(activeTopicFilter === c.topic ? null : c.topic)
-                }
-                className={`squircle-sm px-4 py-1.5 font-medium transition-colors shrink-0 whitespace-nowrap ${
-                  activeTopicFilter === c.topic
-                    ? 'pharol-liquid-btn'
-                    : 'pharol-glass-chip text-neutral-700 dark:text-neutral-200'
-                }`}
+                type="button"
+                onClick={() => setActiveTopicFilter(null)}
+                aria-current={activeTopicFilter === null ? 'true' : undefined}
+                className="silk-track-item font-medium"
               >
-                {c.topic} ({c.items.length})
+                All ({filteredNews.length})
               </button>
-            ))}
+              {clusters.map((c) => (
+                <button
+                  key={c.topic}
+                  type="button"
+                  onClick={() =>
+                    setActiveTopicFilter(activeTopicFilter === c.topic ? null : c.topic)
+                  }
+                  aria-current={activeTopicFilter === c.topic ? 'true' : undefined}
+                  className="silk-track-item font-medium"
+                >
+                  {c.topic} ({c.items.length})
+                </button>
+              ))}
+            </SilkTrack>
           </div>
 
-          <div
-            className="flex items-center gap-1 squircle-sm pharol-glass-inset p-1 shrink-0"
-            role="group"
-            aria-label="Source access filter"
-          >
+          <SilkTrack role="group" aria-label="Source access filter" className="shrink-0">
             {accessOptions.map((opt) => (
               <button
                 key={opt.id}
@@ -184,52 +178,50 @@ export function NewsPageView({
                   setActiveTopicFilter(null);
                   onChangeAccessFilter(opt.id);
                 }}
-                className={`squircle-xs px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                  accessFilter === opt.id
-                    ? 'pharol-liquid-btn'
-                    : 'text-neutral-600 hover:text-neutral-950 dark:text-neutral-300 dark:hover:text-white'
-                }`}
+                aria-current={accessFilter === opt.id ? 'true' : undefined}
+                aria-pressed={accessFilter === opt.id}
+                className="silk-track-item text-xs font-medium"
               >
                 {opt.label} ({opt.count})
               </button>
             ))}
-          </div>
+          </SilkTrack>
         </div>
-      </div>
+      </header>
 
       {loading ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 py-4">
-          <div className="lg:col-span-7 h-96 squircle-xl pharol-liquid-glass p-6 space-y-4 animate-pulse">
-            <div className="h-52 w-full rounded-2xl bg-neutral-900/10 dark:bg-white/10" />
-            <div className="h-6 w-3/4 rounded bg-neutral-900/15 dark:bg-white/15" />
-            <div className="h-4 w-5/6 rounded bg-neutral-900/10 dark:bg-white/10" />
+        <div className="silk-layout py-1">
+          <div className="silk-card silk-card-lg h-96 p-6 space-y-4 animate-pulse">
+            <div className="h-52 w-full rounded-2xl bg-white/10" />
+            <div className="h-6 w-3/4 rounded-full bg-white/15" />
+            <div className="h-4 w-5/6 rounded-full bg-white/10" />
           </div>
-          <div className="lg:col-span-5 h-96 squircle-xl pharol-liquid-glass px-5 py-4 divide-y divide-neutral-900/10 dark:divide-white/10 animate-pulse">
-            {[1, 2, 3, 4].map((n) => (
-              <div key={n} className="py-3.5 space-y-2">
-                <div className="h-3 w-1/3 rounded bg-neutral-900/10 dark:bg-white/10" />
-                <div className="h-4 w-5/6 rounded bg-neutral-900/15 dark:bg-white/15" />
-              </div>
-            ))}
+          <div className="silk-rail">
+            <div className="silk-card silk-card-lg h-96 px-5 py-4 divide-y divide-white/[0.07] animate-pulse">
+              {[1, 2, 3, 4].map((n) => (
+                <div key={n} className="py-3.5 space-y-2">
+                  <div className="h-3 w-1/3 rounded-full bg-white/10" />
+                  <div className="h-4 w-5/6 rounded-full bg-white/15" />
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       ) : (
         <>
           {/* Split Lead + Wire Stream */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch mb-10">
+          <div className="silk-layout items-start mb-10">
             {/* Lead Story */}
-            <div className="lg:col-span-7 flex flex-col">
-              <div className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 mb-2.5">
-                Lead Story
-              </div>
+            <div className="flex flex-col">
+              <div className="silk-index mb-2.5">02 / Lead Story</div>
 
               {featuredItem ? (
-                <article className="relative flex-1 squircle-xl pharol-liquid-glass pharol-liquid-iridescent p-5 sm:p-6 flex flex-col justify-between text-left">
+                <article className="silk-card silk-card-lg flex-1 p-5 sm:p-6 flex flex-col justify-between text-left">
                   <div>
                     {featuredItem.thumbnail && !failedImages[featuredItem.id] && (
                       <div
                         onClick={() => setActiveReaderArticle(featuredItem)}
-                        className="relative aspect-16/9 w-full overflow-hidden rounded-2xl border border-neutral-900/10 dark:border-white/[0.08] bg-white/30 dark:bg-black/30 mb-4 cursor-pointer group"
+                        className="relative aspect-16/9 w-full overflow-hidden rounded-2xl bg-black/40 mb-4 cursor-pointer group"
                       >
                         <img
                           src={featuredItem.thumbnail}
@@ -243,8 +235,8 @@ export function NewsPageView({
                       </div>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400 mb-2">
-                      <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--ink-dim)] mb-2">
+                      <span className="silk-url font-semibold text-[var(--accent-primary)]">
                         {featuredItem.displayedUrl}
                       </span>
                       <span aria-hidden="true">·</span>
@@ -252,7 +244,7 @@ export function NewsPageView({
                       {(featuredItem.accessType || classifySourceAccess(featuredItem.url)) === 'open' && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
+                          <span className="silk-url text-[11px] text-[var(--accent-signal)]">
                             Open Wire
                           </span>
                         </>
@@ -260,7 +252,7 @@ export function NewsPageView({
                       {(featuredItem.accessType || classifySourceAccess(featuredItem.url)) === 'subscription' && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span className="font-mono text-[11px] text-amber-600 dark:text-amber-400">
+                          <span className="silk-url text-[11px] text-[var(--accent-warm)]">
                             Subscription
                           </span>
                         </>
@@ -276,7 +268,7 @@ export function NewsPageView({
                       )}
                     </div>
 
-                    <h2 className="text-2xl sm:text-[26px] font-bold tracking-tight text-neutral-950 dark:text-white leading-snug [text-wrap:balance]">
+                    <h2 className="text-2xl sm:text-[26px] font-bold tracking-tight text-[var(--ink)] leading-snug [text-wrap:balance]">
                       <button
                         type="button"
                         onClick={() => setActiveReaderArticle(featuredItem)}
@@ -286,27 +278,28 @@ export function NewsPageView({
                       </button>
                     </h2>
 
-                    <p className="mt-3 text-sm sm:text-[15px] text-neutral-600 dark:text-neutral-300 leading-relaxed">
+                    <p className="mt-3 text-sm sm:text-[15px] text-[var(--ink-dim)] leading-relaxed">
                       {featuredItem.snippet}
                     </p>
                   </div>
 
-                  <div className="mt-6 pt-4 border-t border-neutral-900/10 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="mt-6 pt-4 silk-hairline flex flex-wrap items-center justify-between gap-3 text-xs">
                     <div className="flex items-center gap-2">
                       <button
+                        type="button"
                         onClick={() => setActiveReaderArticle(featuredItem)}
-                        className="inline-flex items-center gap-1.5 squircle-sm pharol-liquid-btn px-4 py-2 font-medium"
+                        className="silk-ctl silk-ctl-md silk-tint-sapphire text-[var(--ink)] font-medium"
                       >
                         <BookOpen className="h-3.5 w-3.5" />
                         <span>Read Article</span>
                       </button>
 
                       <button
+                        type="button"
                         onClick={() => onToggleBookmark(featuredItem)}
-                        className={`inline-flex items-center gap-1 squircle-sm px-3.5 py-2 transition-colors ${
-                          isBookmarked(featuredItem.url)
-                            ? 'pharol-liquid-btn font-medium'
-                            : 'pharol-glass-chip text-neutral-700 dark:text-neutral-200'
+                        aria-pressed={isBookmarked(featuredItem.url)}
+                        className={`silk-ctl silk-ctl-md text-[var(--ink)] ${
+                          isBookmarked(featuredItem.url) ? 'silk-ctl-active silk-tint-amber font-medium' : ''
                         }`}
                       >
                         <Bookmark className="h-3.5 w-3.5" />
@@ -318,7 +311,7 @@ export function NewsPageView({
                       href={featuredItem.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-neutral-600 hover:text-neutral-950 hover:underline dark:text-neutral-300 dark:hover:text-white"
+                      className="inline-flex items-center gap-1 text-[var(--ink-dim)] hover:text-[var(--ink)] hover:underline"
                     >
                       <span>Open Original Article</span>
                       <ArrowUpRight className="h-3.5 w-3.5" />
@@ -326,186 +319,199 @@ export function NewsPageView({
                   </div>
                 </article>
               ) : (
-                <div className="flex-1 squircle-xl pharol-liquid-glass p-8 text-center text-xs text-neutral-500 dark:text-neutral-400 flex items-center justify-center">
+                <div className="silk-card silk-card-lg flex-1 p-8 text-center text-xs text-[var(--ink-dim)] flex items-center justify-center">
                   No headline story available.
                 </div>
               )}
             </div>
 
             {/* Wire Stream */}
-            <div className="lg:col-span-5 flex flex-col">
-              <div className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 mb-2.5 flex items-center justify-between">
-                <span>Latest Wire</span>
-                <span className="font-mono text-[11px] tabular-nums">
+            <aside className="silk-rail flex flex-col">
+              <div className="flex items-center justify-between mb-2.5">
+                <div className="silk-index">03 / Latest Wire</div>
+                <span className="silk-url text-[11px] text-[var(--ink-faint)] tabular-nums">
                   {displayedStream.length} articles
                 </span>
               </div>
 
-              <div
-                className="flex-1 max-h-[580px] overflow-y-auto squircle-xl pharol-liquid-glass px-4 divide-y divide-neutral-900/10 dark:divide-white/[0.06]"
-                style={{ scrollbarWidth: 'thin' }}
-                aria-label="Scrollable News List"
-              >
-                {displayedStream.length > 0 ? (
-                  displayedStream.map((item) => {
-                    const hasThumb = Boolean(item.thumbnail) && !failedImages[item.id];
-                    return (
-                      <div key={item.id} className="py-3.5 text-left group flex items-start gap-3">
-                        {hasThumb ? (
-                          <button
-                            type="button"
-                            onClick={() => setActiveReaderArticle(item)}
-                            className="h-18 w-18 shrink-0 overflow-hidden rounded-lg border border-neutral-200 bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900"
-                            aria-label={`Read ${item.title}`}
-                          >
-                            <img
-                              src={item.thumbnail}
-                              alt=""
-                              referrerPolicy="no-referrer"
-                              loading="lazy"
-                              onError={() =>
-                                setFailedImages((prev) => ({ ...prev, [item.id]: true }))
-                              }
-                              className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
-                            />
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setActiveReaderArticle(item)}
-                            className="h-18 w-18 shrink-0 rounded-lg border border-neutral-200 bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900 flex items-center justify-center text-neutral-400"
-                            aria-label={`Read ${item.title}`}
-                          >
-                            <Newspaper className="h-5 w-5" />
-                          </button>
-                        )}
-
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-1.5 text-[11px] text-neutral-500 dark:text-neutral-400 mb-1">
-                            <span className="font-semibold text-neutral-700 dark:text-neutral-300 truncate max-w-[140px]">
-                              {item.displayedUrl}
-                            </span>
-                            {(item.accessType || classifySourceAccess(item.url)) === 'open' && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span className="font-mono text-[10px] text-emerald-700 dark:text-emerald-400 shrink-0">
-                                  Open
-                                </span>
-                              </>
-                            )}
-                            {(item.accessType || classifySourceAccess(item.url)) === 'subscription' && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span className="font-mono text-[10px] text-amber-600 dark:text-amber-400 shrink-0">
-                                  Subscription
-                                </span>
-                              </>
-                            )}
-                            {item.publishedDate && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span className="truncate">{item.publishedDate}</span>
-                              </>
-                            )}
-                          </div>
-
-                          <h3 className="text-xs sm:text-[13px] font-semibold text-neutral-950 dark:text-neutral-100 line-clamp-2 leading-snug">
+              <div className="silk-card silk-card-lg p-3">
+                <div
+                  className="silk-well max-h-[580px] overflow-y-auto px-3 divide-y divide-white/[0.07]"
+                  style={{ scrollbarWidth: 'thin' }}
+                  aria-label="Scrollable News List"
+                >
+                  {displayedStream.length > 0 ? (
+                    displayedStream.map((item) => {
+                      const hasThumb = Boolean(item.thumbnail) && !failedImages[item.id];
+                      return (
+                        <div key={item.id} className="py-3.5 text-left group flex items-start gap-3">
+                          {hasThumb ? (
                             <button
                               type="button"
                               onClick={() => setActiveReaderArticle(item)}
-                              className="text-left hover:underline"
+                              className="h-18 w-18 shrink-0 overflow-hidden rounded-2xl bg-black/40"
+                              aria-label={`Read ${item.title}`}
                             >
-                              {item.title}
+                              <img
+                                src={item.thumbnail}
+                                alt=""
+                                referrerPolicy="no-referrer"
+                                loading="lazy"
+                                onError={() =>
+                                  setFailedImages((prev) => ({ ...prev, [item.id]: true }))
+                                }
+                                className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                              />
                             </button>
-                          </h3>
-
-                          <div className="mt-2 flex items-center gap-3 text-[11px] text-neutral-500 dark:text-neutral-400">
+                          ) : (
                             <button
+                              type="button"
                               onClick={() => setActiveReaderArticle(item)}
-                              className="inline-flex items-center gap-1 font-medium text-neutral-800 hover:underline dark:text-neutral-200"
+                              className="h-18 w-18 shrink-0 rounded-2xl bg-white/[0.06] flex items-center justify-center text-[var(--ink-faint)]"
+                              aria-label={`Read ${item.title}`}
                             >
-                              <BookOpen className="h-3 w-3" />
-                              <span>Read</span>
+                              <Newspaper className="h-5 w-5" />
                             </button>
-                            <button
-                              onClick={() => onToggleBookmark(item)}
-                              className="hover:text-neutral-900 dark:hover:text-white"
-                            >
-                              {isBookmarked(item.url) ? 'Saved' : 'Save'}
-                            </button>
-                            <a
-                              href={item.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="ml-auto inline-flex items-center gap-0.5 hover:text-neutral-900 dark:hover:text-white"
-                            >
-                              <span>Source</span>
-                              <ArrowUpRight className="h-3 w-3" />
-                            </a>
+                          )}
+
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-dim)] mb-1">
+                              <span className="silk-url font-semibold text-[var(--accent-primary)] truncate max-w-[140px]">
+                                {item.displayedUrl}
+                              </span>
+                              {(item.accessType || classifySourceAccess(item.url)) === 'open' && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="silk-url text-[10px] text-[var(--accent-signal)] shrink-0">
+                                    Open
+                                  </span>
+                                </>
+                              )}
+                              {(item.accessType || classifySourceAccess(item.url)) === 'subscription' && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="silk-url text-[10px] text-[var(--accent-warm)] shrink-0">
+                                    Subscription
+                                  </span>
+                                </>
+                              )}
+                              {item.publishedDate && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="truncate">{item.publishedDate}</span>
+                                </>
+                              )}
+                            </div>
+
+                            <h3 className="text-xs sm:text-[13px] font-semibold text-[var(--ink)] line-clamp-2 leading-snug">
+                              <button
+                                type="button"
+                                onClick={() => setActiveReaderArticle(item)}
+                                className="text-left hover:underline"
+                              >
+                                {item.title}
+                              </button>
+                            </h3>
+
+                            <div className="mt-2 flex items-center gap-2 text-[11px] text-[var(--ink-dim)]">
+                              <button
+                                type="button"
+                                onClick={() => setActiveReaderArticle(item)}
+                                className="silk-ctl silk-ctl-sm text-[11px] text-[var(--ink)]"
+                              >
+                                <BookOpen className="h-3 w-3" />
+                                <span>Read</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onToggleBookmark(item)}
+                                aria-pressed={isBookmarked(item.url)}
+                                className={`silk-ctl silk-ctl-sm text-[11px] text-[var(--ink)] ${
+                                  isBookmarked(item.url) ? 'silk-ctl-active silk-tint-amber' : ''
+                                }`}
+                              >
+                                {isBookmarked(item.url) ? 'Saved' : 'Save'}
+                              </button>
+                              <a
+                                href={item.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="ml-auto inline-flex items-center gap-0.5 hover:text-[var(--ink)]"
+                              >
+                                <span>Source</span>
+                                <ArrowUpRight className="h-3 w-3" />
+                              </a>
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    );
-                  })
-                ) : (
-                  <div className="py-12 text-center text-xs text-neutral-400">
-                    No additional news items match this filter.
-                  </div>
-                )}
+                      );
+                    })
+                  ) : (
+                    <div className="py-12 text-center text-xs text-[var(--ink-faint)]">
+                      No additional news items match this filter.
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
+            </aside>
           </div>
 
           {/* 3-Column Topic Clusters */}
           {clusters.length > 0 && (
-            <div className="border-t border-neutral-900/10 dark:border-white/[0.08] pt-8 text-left">
-              <div className="flex items-center justify-between mb-5">
-                <div className="flex items-center gap-2">
-                  <Layers className="h-4 w-4 text-neutral-500 dark:text-neutral-400" />
-                  <h3 className="text-sm font-semibold text-neutral-950 dark:text-white">
-                    Topic Threads
-                  </h3>
+            <section className="silk-hairline pt-7 text-left">
+              <div className="flex items-end justify-between mb-5">
+                <div>
+                  <div className="silk-index mb-1">04 / Clusters</div>
+                  <div className="flex items-center gap-2">
+                    <Layers className="h-4 w-4 text-[var(--ink-dim)]" />
+                    <h3 className="text-sm font-semibold text-[var(--ink)]">
+                      Topic Threads
+                    </h3>
+                  </div>
                 </div>
-                <span className="text-xs text-neutral-500 dark:text-neutral-400 font-mono">
+                <span className="silk-url text-[11px] text-[var(--ink-faint)]">
                   {clusters.length} key clusters
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
                 {clusters.map((cluster) => (
-                  <div
+                  <article
                     key={cluster.topic}
-                    className="squircle-xl pharol-liquid-glass p-5 flex flex-col justify-between"
+                    className="silk-card silk-card-sm p-5 flex flex-col justify-between"
                   >
                     <div>
-                      <div className="flex items-center justify-between text-xs font-semibold text-neutral-950 dark:text-white pb-3 mb-3 border-b border-neutral-900/10 dark:border-white/12">
-                        <span className="truncate pr-2">{cluster.topic}</span>
+                      <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-white/[0.07]">
+                        <h3 className="truncate text-xs font-semibold text-[var(--ink)] pr-2">{cluster.topic}</h3>
                         <button
+                          type="button"
                           onClick={() => onSearch(`${query ? `${query} ` : ''}${cluster.topic}`)}
-                          className="text-[11px] font-medium text-neutral-500 hover:text-neutral-950 hover:underline dark:text-neutral-300 dark:hover:text-white shrink-0"
+                          className="silk-ctl silk-ctl-sm shrink-0 text-[11px] text-[var(--ink)]"
                         >
                           Filter Topic
                         </button>
                       </div>
 
-                      <div className="divide-y divide-neutral-900/10 dark:divide-white/10">
+                      <div className="divide-y divide-white/[0.07]">
                         {cluster.items.slice(0, 6).map((ci) => (
                           <div key={ci.id} className="py-2.5 first:pt-0 last:pb-0 text-left">
                             <button
                               type="button"
                               onClick={() => setActiveReaderArticle(ci)}
-                              className="text-left text-xs font-medium text-neutral-800 hover:text-neutral-950 hover:underline dark:text-neutral-100 dark:hover:text-white line-clamp-2 leading-snug"
+                              className="text-left text-xs font-medium text-[var(--ink)] hover:underline line-clamp-2 leading-snug"
                             >
                               {ci.title}
                             </button>
-                            <div className="flex items-center gap-1.5 text-[11px] text-neutral-400 mt-1">
-                              <span className="truncate max-w-[140px]">{ci.displayedUrl}</span>
+                            <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-faint)] mt-1">
+                              <span className="silk-url truncate max-w-[140px] text-[var(--ink-dim)]">
+                                {ci.displayedUrl}
+                              </span>
                               <span aria-hidden="true">·</span>
                               <a
                                 href={ci.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="hover:text-neutral-700 dark:hover:text-neutral-200"
+                                className="hover:text-[var(--ink)]"
                               >
                                 Direct
                               </a>
@@ -515,18 +521,19 @@ export function NewsPageView({
                       </div>
                     </div>
 
-                    <div className="mt-4 pt-3 border-t border-neutral-900/10 dark:border-white/12 text-right">
+                    <div className="mt-4 pt-3 silk-hairline text-right">
                       <button
+                        type="button"
                         onClick={() => onSelectTopic(cluster.topic)}
-                        className="text-xs font-medium text-neutral-700 hover:text-neutral-950 hover:underline dark:text-neutral-300 dark:hover:text-white"
+                        className="silk-ctl silk-ctl-sm silk-tint-sapphire text-[11px] font-medium text-[var(--ink)]"
                       >
                         Explore {cluster.items.length} stories →
                       </button>
                     </div>
-                  </div>
+                  </article>
                 ))}
               </div>
-            </div>
+            </section>
           )}
         </>
       )}
