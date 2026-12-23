@@ -41,7 +41,7 @@ test('plugin.json parses cleanly with only allowed Antigravity top-level keys', 
   const record = manifest as Record<string, unknown>;
   assert.equal(record.name, 'pharol');
   assert.equal(record.displayName, 'Pharol Search');
-  assert.equal(record.version, '0.2.2');
+  assert.equal(record.version, '0.2.3');
   assert.equal(typeof record.description, 'string');
   assert.ok(((record.description as string).trim().length > 0));
 });
