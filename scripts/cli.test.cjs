@@ -176,6 +176,25 @@ test('CLI plugin print-config and install antigravity stage complete plugin bund
   }
   const mcpCfg = JSON.parse(fs.readFileSync(path.join(pluginTarget, 'mcp_config.json'), 'utf8'));
   assert.ok(mcpCfg.mcpServers?.pharol?.args?.includes('mcp'));
+
+  const dshTarget = path.join(tempDir, 'pharol-dsh-bundle');
+  const dsh = JSON.parse((await run('plugin', 'install', 'dsh', '--target', dshTarget, '--json')).stdout);
+  assert.equal(dsh.client, 'dsh');
+  assert.equal(dsh.targetDir, dshTarget);
+  for (const rel of ['package.json', 'index.js', 'client.js', 'menu.js', 'cordis.patch.yml', 'provider-catalog.json', 'icon.svg', 'README.md', 'docs/DETAIL.md', 'locale/en.json', 'locale/zh.json', 'skills/pharol/SKILL.md', 'skills/pharol/references/operators-and-engines.md']) {
+    assert.ok(fs.existsSync(path.join(dshTarget, rel)), `missing DSH bundle asset ${rel}`);
+  }
+  const dshManifest = JSON.parse(fs.readFileSync(path.join(dshTarget, 'package.json'), 'utf8'));
+  assert.equal(dshManifest.dsh.bundle.patch, './cordis.patch.yml');
+  assert.equal(dshManifest.exports['.'], './index.js');
+  assert.equal(dshManifest.exports['./client'], './client.js');
+  // The staged folder stands alone: no workspace node_modules is copied.
+  assert.equal(fs.existsSync(path.join(dshTarget, 'node_modules')), false);
+  await assert.rejects(run('plugin', 'print-config', 'dsh'), (error) => {
+    assert.equal(error.code, 2);
+    assert.match(error.stderr, /dsh has no print-config/);
+    return true;
+  });
 });
 
 test('CLI read supports --max-chars and --offset pagination', async () => {

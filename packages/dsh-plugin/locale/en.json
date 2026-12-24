@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Pharol search",
+    "description": "Search the web, news, code, media, and academic papers with Pharol's tools. Open Settings → Pharol to choose providers, save API keys, and tune fusion, engines, and AI fallback chains. Keys stored in DSH and keys set in the environment are inherited automatically. Queries and key values leave this machine only to the search providers and pages you select."
+  }
+}

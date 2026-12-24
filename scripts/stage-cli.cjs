@@ -152,3 +152,13 @@ const pluginFiles = [
 for (const file of pluginFiles) {
   copy(`packages/plugin/${file}`, `plugin/${file}`);
 }
+
+// DSH installs its bundle from an unpacked folder, not from an MCP JSON block.
+const dshFiles = [
+  'package.json', 'index.js', 'client.js', 'menu.js', 'cordis.patch.yml', 'provider-catalog.json',
+  'icon.svg', 'README.md', 'docs/DETAIL.md', 'locale/en.json', 'locale/zh.json',
+  'skills/pharol/SKILL.md', 'skills/pharol/references/operators-and-engines.md',
+];
+for (const rel of dshFiles) {
+  copy(`packages/dsh-plugin/${rel}`, `plugin/dsh/${rel}`);
+}

@@ -1,0 +1,1471 @@
+{
+  "version": 1,
+  "source": "lib/providers/manifest.ts + lib/search/profile-schema.ts",
+  "providers": [
+    {
+      "id": "keenable",
+      "label": "Keenable",
+      "kind": "ai",
+      "categories": [
+        "all",
+        "code",
+        "science",
+        "news",
+        "reader"
+      ],
+      "envKey": "KEENABLE_API_KEY",
+      "userConfigField": "keenableApiKey",
+      "supportsKeyless": true,
+      "supportsKeyed": true,
+      "engineFamily": "keenable",
+      "defaultWeight": 1.16,
+      "rateMeta": {
+        "keyless": "1,000 req/hr per-IP",
+        "keyed": "100k req/mo free tier"
+      }
+    },
+    {
+      "id": "jina-search",
+      "label": "Jina Search",
+      "kind": "ai",
+      "categories": [
+        "all",
+        "science",
+        "images"
+      ],
+      "envKey": "JINA_API_KEY",
+      "userConfigField": "jinaApiKey",
+      "capabilityKey": "jina",
+      "supportsKeyless": false,
+      "supportsKeyed": true,
+      "engineFamily": "jina",
+      "defaultWeight": 1,
+      "rateMeta": {
+        "keyed": "10M tokens free tier"
+      }
+    },
+    {
+      "id": "tavily",
+      "label": "Tavily",
+      "kind": "ai",
+      "categories": [
+        "all",
+        "reader"
+      ],
+      "envKey": "TAVILY_API_KEY",
+      "userConfigField": "tavilyApiKey",
+      "supportsKeyless": true,
+      "supportsKeyed": true,
+      "engineFamily": "tavily",
+      "defaultWeight": 1.2,
+      "rateMeta": {
+        "keyless": "REST X-Tavily-Access-Mode: keyless",
+        "keyed": "1,000 req/mo free tier"
+      }
+    },
+    {
+      "id": "firecrawl",
+      "label": "Firecrawl",
+      "kind": "ai",
+      "categories": [
+        "all",
+        "images",
+        "reader"
+      ],
+      "envKey": "FIRECRAWL_API_KEY",
+      "userConfigField": "firecrawlApiKey",
+      "supportsKeyless": true,
+      "supportsKeyed": true,
+      "engineFamily": "firecrawl",
+      "defaultWeight": 1.16,
+      "rateMeta": {
+        "keyless": "Per-IP REST /v2",
+        "keyed": "500–1,000 credits free tier"
+      }
+    },
+    {
+      "id": "exa",
+      "label": "Exa",
+      "kind": "ai",
+      "categories": [
+        "all",
+        "code",
+        "science",
+        "news",
+        "reader"
+      ],
+      "envKey": "EXA_API_KEY",
+      "userConfigField": "exaApiKey",
+      "supportsKeyless": true,
+      "supportsKeyed": true,
+      "engineFamily": "exa",
+      "defaultWeight": 1.22,
+      "rateMeta": {
+        "keyless": "150 req/day <= 2 QPS (pinned tools)",
+        "keyed": "Free credit tier"
+      }
+    },
+    {
+      "id": "you",
+      "label": "You.com",
+      "kind": "ai",
+      "categories": [
+        "all",
+        "reader"
+      ],
+      "envKey": "YOU_API_KEY",
+      "userConfigField": "youApiKey",
+      "supportsKeyless": true,
+      "supportsKeyed": true,
+      "engineFamily": "you",
+      "defaultWeight": 1.15,
+      "rateMeta": {
+        "keyless": "100 req/day MCP /mcp/free",
+        "keyed": "Free API credits"
+      }
+    },
+    {
+      "id": "parallel",
+      "label": "Parallel",
+      "kind": "ai",
+      "categories": [
+        "all",
+        "code",
+        "science",
+        "images",
+        "reader"
+      ],
+      "envKey": "PARALLEL_API_KEY",
+      "userConfigField": "parallelApiKey",
+      "supportsKeyless": true,
+      "supportsKeyed": true,
+      "engineFamily": "parallel",
+      "defaultWeight": 1.2,
+      "rateMeta": {
+        "keyless": "Mcp-Session-Id >= 1.5s spacing",
+        "keyed": "Free API tier"
+      }
+    },
+    {
+      "id": "tinyfish",
+      "label": "TinyFish",
+      "kind": "ai",
+      "categories": [
+        "all",
+        "news"
+      ],
+      "envKey": "TINYFISH_API_KEY",
+      "userConfigField": "tinyfishApiKey",
+      "supportsKeyless": true,
+      "supportsKeyed": true,
+      "engineFamily": "tinyfish",
+      "defaultWeight": 1.14,
+      "rateMeta": {
+        "keyless": "X-TinyFish-Access-Mode: keyless",
+        "keyed": "Free API tier"
+      }
+    },
+    {
+      "id": "jina-reader",
+      "label": "Jina Reader",
+      "kind": "reader",
+      "categories": [
+        "reader"
+      ],
+      "envKey": "JINA_API_KEY",
+      "userConfigField": "jinaApiKey",
+      "capabilityKey": "jina",
+      "supportsKeyless": true,
+      "supportsKeyed": true,
+      "engineFamily": "jina",
+      "defaultWeight": 1,
+      "rateMeta": {
+        "keyless": "20 req/min dedicated r.jina.ai bucket",
+        "keyed": "500 RPM with JINA_API_KEY"
+      }
+    },
+    {
+      "id": "duckduckgo",
+      "label": "DuckDuckGo",
+      "kind": "web",
+      "categories": [
+        "all",
+        "images",
+        "videos"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "duckduckgo",
+      "defaultWeight": 1.25,
+      "rateMeta": {
+        "keyless": "20 RPM token bucket via firefox144"
+      }
+    },
+    {
+      "id": "wikipedia",
+      "label": "Wikipedia",
+      "kind": "web",
+      "categories": [
+        "all",
+        "science",
+        "reader"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "wikipedia",
+      "defaultWeight": 1.18,
+      "rateMeta": {
+        "keyless": "Open Wikimedia REST API"
+      }
+    },
+    {
+      "id": "marginalia",
+      "label": "Marginalia",
+      "kind": "web",
+      "categories": [
+        "all"
+      ],
+      "envKey": "MARGINALIA_API_KEY",
+      "userConfigField": "marginaliaApiKey",
+      "supportsKeyless": true,
+      "supportsKeyed": true,
+      "engineFamily": "marginalia",
+      "defaultWeight": 0.92,
+      "rateMeta": {
+        "keyless": "API-Key: public on api2.marginalia-search.com",
+        "keyed": "Free personal API key"
+      }
+    },
+    {
+      "id": "github",
+      "label": "GitHub",
+      "kind": "code",
+      "categories": [
+        "code",
+        "reader"
+      ],
+      "envKey": "GITHUB_TOKEN",
+      "userConfigField": "githubToken",
+      "supportsKeyless": true,
+      "supportsKeyed": true,
+      "engineFamily": "github",
+      "defaultWeight": 1.14,
+      "rateMeta": {
+        "keyless": "Unauthenticated REST search",
+        "keyed": "5,000 req/hr with GITHUB_TOKEN"
+      }
+    },
+    {
+      "id": "stackoverflow",
+      "label": "Stack Overflow",
+      "kind": "code",
+      "categories": [
+        "code"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "stackoverflow",
+      "defaultWeight": 1.12,
+      "rateMeta": {
+        "keyless": "Stack Exchange v2.3 API"
+      }
+    },
+    {
+      "id": "grep-app",
+      "label": "grep.app",
+      "kind": "code",
+      "categories": [
+        "code"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "grep-app",
+      "defaultWeight": 1.1,
+      "rateMeta": {
+        "keyless": "Public JSON API via firefox144"
+      }
+    },
+    {
+      "id": "context7",
+      "label": "Context7",
+      "kind": "code",
+      "categories": [
+        "code"
+      ],
+      "envKey": "CONTEXT7_API_KEY",
+      "userConfigField": "context7ApiKey",
+      "supportsKeyless": true,
+      "supportsKeyed": true,
+      "engineFamily": "context7",
+      "defaultWeight": 1.24,
+      "rateMeta": {
+        "keyless": "Public REST search",
+        "keyed": "Free Context7 key"
+      }
+    },
+    {
+      "id": "deepwiki",
+      "label": "DeepWiki",
+      "kind": "code",
+      "categories": [
+        "code",
+        "reader"
+      ],
+      "userConfigField": "openDeepWikiUrl",
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "deepwiki",
+      "defaultWeight": 1.2,
+      "rateMeta": {
+        "keyless": "Public DeepWiki MCP / optional OpenDeepWiki URL"
+      }
+    },
+    {
+      "id": "gitmcp",
+      "label": "GitMCP",
+      "kind": "code",
+      "categories": [
+        "code"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "gitmcp",
+      "defaultWeight": 1.22,
+      "rateMeta": {
+        "keyless": "0-call deterministic card link"
+      }
+    },
+    {
+      "id": "npm",
+      "label": "npm",
+      "kind": "code",
+      "categories": [
+        "code"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "npm",
+      "defaultWeight": 1.08,
+      "rateMeta": {
+        "keyless": "registry.npmjs.org search API"
+      }
+    },
+    {
+      "id": "crates",
+      "label": "Crates.io",
+      "kind": "code",
+      "categories": [
+        "code"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "crates",
+      "defaultWeight": 1.08,
+      "rateMeta": {
+        "keyless": "crates.io search API"
+      }
+    },
+    {
+      "id": "pypi",
+      "label": "PyPI",
+      "kind": "code",
+      "categories": [
+        "code"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "pypi",
+      "defaultWeight": 1.08,
+      "rateMeta": {
+        "keyless": "PyPI JSON API"
+      }
+    },
+    {
+      "id": "mdn",
+      "label": "MDN Web Docs",
+      "kind": "code",
+      "categories": [
+        "code"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "mdn",
+      "defaultWeight": 1.2,
+      "rateMeta": {
+        "keyless": "MDN search API"
+      }
+    },
+    {
+      "id": "hackernews",
+      "label": "Hacker News",
+      "kind": "code",
+      "categories": [
+        "code",
+        "news"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "hackernews",
+      "defaultWeight": 0.98,
+      "rateMeta": {
+        "keyless": "HN Algolia search API"
+      }
+    },
+    {
+      "id": "openalex",
+      "label": "OpenAlex",
+      "kind": "science",
+      "categories": [
+        "science"
+      ],
+      "envKey": "OPENALEX_API_KEY",
+      "userConfigField": "openAlexApiKey",
+      "supportsKeyless": true,
+      "supportsKeyed": true,
+      "engineFamily": "openalex",
+      "defaultWeight": 1.2,
+      "rateMeta": {
+        "keyless": "$0.10/day virtual (~100/day)",
+        "keyed": "$1.00/day free key (~1,000/day)"
+      }
+    },
+    {
+      "id": "europepmc",
+      "label": "Europe PMC",
+      "kind": "science",
+      "categories": [
+        "science"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "europepmc",
+      "defaultWeight": 1.16,
+      "rateMeta": {
+        "keyless": "Open REST search"
+      }
+    },
+    {
+      "id": "crossref",
+      "label": "CrossRef",
+      "kind": "science",
+      "categories": [
+        "science"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "crossref",
+      "defaultWeight": 1.05,
+      "rateMeta": {
+        "keyless": "Open REST polite pool"
+      }
+    },
+    {
+      "id": "arxiv",
+      "label": "arXiv",
+      "kind": "science",
+      "categories": [
+        "science",
+        "reader"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "arxiv",
+      "defaultWeight": 1.12,
+      "rateMeta": {
+        "keyless": "Export Atom API (403/429 -> 15 min cooldown)"
+      }
+    },
+    {
+      "id": "semanticscholar",
+      "label": "Semantic Scholar",
+      "kind": "science",
+      "categories": [
+        "science"
+      ],
+      "envKey": "SEMANTIC_SCHOLAR_API_KEY",
+      "userConfigField": "semanticScholarApiKey",
+      "supportsKeyless": true,
+      "supportsKeyed": true,
+      "engineFamily": "semanticscholar",
+      "defaultWeight": 1.22,
+      "rateMeta": {
+        "keyless": "Signal-gated public REST",
+        "keyed": "Free API key"
+      }
+    },
+    {
+      "id": "inspire",
+      "label": "INSPIRE-HEP",
+      "kind": "science",
+      "categories": [
+        "science"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "inspire",
+      "defaultWeight": 1.08,
+      "rateMeta": {
+        "keyless": "Open physics literature API"
+      }
+    },
+    {
+      "id": "hal",
+      "label": "HAL",
+      "kind": "science",
+      "categories": [
+        "science"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "hal",
+      "defaultWeight": 1.04,
+      "rateMeta": {
+        "keyless": "Open French/multilingual archive API"
+      }
+    },
+    {
+      "id": "pubmed",
+      "label": "PubMed",
+      "kind": "science",
+      "categories": [
+        "science"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "pubmed",
+      "defaultWeight": 1.14,
+      "rateMeta": {
+        "keyless": "NCBI E-utilities (explicit/search_papers only)"
+      }
+    },
+    {
+      "id": "openaire",
+      "label": "OpenAIRE",
+      "kind": "science",
+      "categories": [
+        "science"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "openaire",
+      "defaultWeight": 1.14,
+      "rateMeta": {
+        "keyless": "OpenAIRE Graph API (explicit/search_papers only)"
+      }
+    },
+    {
+      "id": "datacite",
+      "label": "DataCite",
+      "kind": "science",
+      "categories": [
+        "science"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "datacite",
+      "defaultWeight": 1.04,
+      "rateMeta": {
+        "keyless": "DataCite REST API (explicit !dataset/search_papers)"
+      }
+    },
+    {
+      "id": "core",
+      "label": "CORE",
+      "kind": "science",
+      "categories": [
+        "science"
+      ],
+      "envKey": "CORE_API_KEY",
+      "userConfigField": "coreApiKey",
+      "supportsKeyless": false,
+      "supportsKeyed": true,
+      "engineFamily": "core",
+      "defaultWeight": 1.12,
+      "rateMeta": {
+        "keyed": "Free CORE v3 API key"
+      }
+    },
+    {
+      "id": "google-news",
+      "label": "Google News",
+      "kind": "news",
+      "categories": [
+        "all",
+        "news"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "google-news",
+      "defaultWeight": 1.1,
+      "rateMeta": {
+        "keyless": "Localized RSS + bounded Fbv4je hybrid decode"
+      }
+    },
+    {
+      "id": "bing-news",
+      "label": "Bing News",
+      "kind": "news",
+      "categories": [
+        "all",
+        "news"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "bing-news-index",
+      "defaultWeight": 1.1,
+      "rateMeta": {
+        "keyless": "Bing News RSS feed"
+      }
+    },
+    {
+      "id": "duckduckgo-news",
+      "label": "DuckDuckGo News",
+      "kind": "news",
+      "categories": [
+        "news"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "bing-news-index",
+      "defaultWeight": 1.12,
+      "rateMeta": {
+        "keyless": "DuckDuckGo news endpoint"
+      }
+    },
+    {
+      "id": "substack",
+      "label": "Substack",
+      "kind": "news",
+      "categories": [
+        "news"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "substack",
+      "defaultWeight": 1.1,
+      "rateMeta": {
+        "keyless": "Substack search JSON via firefox144"
+      }
+    },
+    {
+      "id": "openverse",
+      "label": "Openverse",
+      "kind": "media",
+      "categories": [
+        "images"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "openverse",
+      "defaultWeight": 1.05,
+      "rateMeta": {
+        "keyless": "Openverse CC media API"
+      }
+    },
+    {
+      "id": "wikimedia",
+      "label": "Wikimedia Commons",
+      "kind": "media",
+      "categories": [
+        "images"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "wikimedia",
+      "defaultWeight": 1,
+      "rateMeta": {
+        "keyless": "Wikimedia Commons API"
+      }
+    },
+    {
+      "id": "youtube",
+      "label": "YouTube",
+      "kind": "media",
+      "categories": [
+        "videos"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "youtube",
+      "defaultWeight": 1.05,
+      "rateMeta": {
+        "keyless": "YouTube public HTML/oEmbed extraction"
+      }
+    },
+    {
+      "id": "internet-archive",
+      "label": "Internet Archive",
+      "kind": "media",
+      "categories": [
+        "videos"
+      ],
+      "supportsKeyless": true,
+      "supportsKeyed": false,
+      "engineFamily": "internet-archive",
+      "defaultWeight": 0.95,
+      "rateMeta": {
+        "keyless": "archive.org advancedsearch JSON API"
+      }
+    }
+  ],
+  "envFields": [
+    {
+      "id": "keenable",
+      "label": "Keenable",
+      "userConfigField": "keenableApiKey",
+      "headerName": "x-pharol-keenable-key",
+      "envKey": "KEENABLE_API_KEY",
+      "rateMeta": {
+        "keyless": "1,000 req/hr per-IP",
+        "keyed": "100k req/mo free tier"
+      }
+    },
+    {
+      "id": "jina",
+      "label": "Jina",
+      "userConfigField": "jinaApiKey",
+      "headerName": "x-pharol-jina-key",
+      "envKey": "JINA_API_KEY",
+      "rateMeta": {
+        "keyed": "10M tokens free tier"
+      }
+    },
+    {
+      "id": "tavily",
+      "label": "Tavily",
+      "userConfigField": "tavilyApiKey",
+      "headerName": "x-pharol-tavily-key",
+      "envKey": "TAVILY_API_KEY",
+      "rateMeta": {
+        "keyless": "REST X-Tavily-Access-Mode: keyless",
+        "keyed": "1,000 req/mo free tier"
+      }
+    },
+    {
+      "id": "firecrawl",
+      "label": "Firecrawl",
+      "userConfigField": "firecrawlApiKey",
+      "headerName": "x-pharol-firecrawl-key",
+      "envKey": "FIRECRAWL_API_KEY",
+      "rateMeta": {
+        "keyless": "Per-IP REST /v2",
+        "keyed": "500–1,000 credits free tier"
+      }
+    },
+    {
+      "id": "exa",
+      "label": "Exa",
+      "userConfigField": "exaApiKey",
+      "headerName": "x-pharol-exa-key",
+      "envKey": "EXA_API_KEY",
+      "rateMeta": {
+        "keyless": "150 req/day <= 2 QPS (pinned tools)",
+        "keyed": "Free credit tier"
+      }
+    },
+    {
+      "id": "you",
+      "label": "You.com",
+      "userConfigField": "youApiKey",
+      "headerName": "x-pharol-you-key",
+      "envKey": "YOU_API_KEY",
+      "rateMeta": {
+        "keyless": "100 req/day MCP /mcp/free",
+        "keyed": "Free API credits"
+      }
+    },
+    {
+      "id": "parallel",
+      "label": "Parallel",
+      "userConfigField": "parallelApiKey",
+      "headerName": "x-pharol-parallel-key",
+      "envKey": "PARALLEL_API_KEY",
+      "rateMeta": {
+        "keyless": "Mcp-Session-Id >= 1.5s spacing",
+        "keyed": "Free API tier"
+      }
+    },
+    {
+      "id": "tinyfish",
+      "label": "TinyFish",
+      "userConfigField": "tinyfishApiKey",
+      "headerName": "x-pharol-tinyfish-key",
+      "envKey": "TINYFISH_API_KEY",
+      "rateMeta": {
+        "keyless": "X-TinyFish-Access-Mode: keyless",
+        "keyed": "Free API tier"
+      }
+    },
+    {
+      "id": "marginalia",
+      "label": "Marginalia",
+      "userConfigField": "marginaliaApiKey",
+      "headerName": "x-pharol-marginalia-key",
+      "envKey": "MARGINALIA_API_KEY",
+      "rateMeta": {
+        "keyless": "API-Key: public on api2.marginalia-search.com",
+        "keyed": "Free personal API key"
+      }
+    },
+    {
+      "id": "github",
+      "label": "GitHub",
+      "userConfigField": "githubToken",
+      "headerName": "x-pharol-github-token",
+      "envKey": "GITHUB_TOKEN",
+      "rateMeta": {
+        "keyless": "Unauthenticated REST search",
+        "keyed": "5,000 req/hr with GITHUB_TOKEN"
+      }
+    },
+    {
+      "id": "context7",
+      "label": "Context7",
+      "userConfigField": "context7ApiKey",
+      "headerName": "x-pharol-context7-key",
+      "envKey": "CONTEXT7_API_KEY",
+      "rateMeta": {
+        "keyless": "Public REST search",
+        "keyed": "Free Context7 key"
+      }
+    },
+    {
+      "id": "deepwiki",
+      "label": "DeepWiki",
+      "userConfigField": "openDeepWikiUrl",
+      "headerName": "x-pharol-opendeepwiki-url",
+      "rateMeta": {
+        "keyless": "Public DeepWiki MCP / optional OpenDeepWiki URL"
+      }
+    },
+    {
+      "id": "openalex",
+      "label": "OpenAlex",
+      "userConfigField": "openAlexApiKey",
+      "headerName": "x-pharol-openalex-key",
+      "envKey": "OPENALEX_API_KEY",
+      "rateMeta": {
+        "keyless": "$0.10/day virtual (~100/day)",
+        "keyed": "$1.00/day free key (~1,000/day)"
+      }
+    },
+    {
+      "id": "semanticscholar",
+      "label": "Semantic Scholar",
+      "userConfigField": "semanticScholarApiKey",
+      "headerName": "x-pharol-s2-key",
+      "envKey": "SEMANTIC_SCHOLAR_API_KEY",
+      "rateMeta": {
+        "keyless": "Signal-gated public REST",
+        "keyed": "Free API key"
+      }
+    },
+    {
+      "id": "core",
+      "label": "CORE",
+      "userConfigField": "coreApiKey",
+      "headerName": "x-pharol-core-key",
+      "envKey": "CORE_API_KEY",
+      "rateMeta": {
+        "keyed": "Free CORE v3 API key"
+      }
+    }
+  ],
+  "envKeyMap": {
+    "keenableApiKey": "KEENABLE_API_KEY",
+    "jinaApiKey": "JINA_API_KEY",
+    "tavilyApiKey": "TAVILY_API_KEY",
+    "firecrawlApiKey": "FIRECRAWL_API_KEY",
+    "exaApiKey": "EXA_API_KEY",
+    "youApiKey": "YOU_API_KEY",
+    "parallelApiKey": "PARALLEL_API_KEY",
+    "tinyfishApiKey": "TINYFISH_API_KEY",
+    "marginaliaApiKey": "MARGINALIA_API_KEY",
+    "githubToken": "GITHUB_TOKEN",
+    "context7ApiKey": "CONTEXT7_API_KEY",
+    "openAlexApiKey": "OPENALEX_API_KEY",
+    "semanticScholarApiKey": "SEMANTIC_SCHOLAR_API_KEY",
+    "coreApiKey": "CORE_API_KEY"
+  },
+  "defaultProfile": {
+    "version": 1,
+    "categories": {
+      "all": {
+        "activeEngines": [
+          "wikipedia",
+          "duckduckgo",
+          "marginalia",
+          "google-news",
+          "bing-news"
+        ],
+        "intentGating": true,
+        "aiPool": {
+          "slots": 1,
+          "expandOnCoreFailure": true,
+          "coreFailureSubstitute": "you",
+          "strategy": "keyless-first",
+          "selectionMode": "priority",
+          "tier1Chain": [
+            "keenable",
+            "tavily",
+            "you"
+          ],
+          "tier2Chain": [
+            "keenable",
+            "jina-search",
+            "tavily",
+            "firecrawl",
+            "exa",
+            "you",
+            "parallel",
+            "tinyfish"
+          ],
+          "slotDeadlineMs": 4500,
+          "maxTier1Attempts": 2,
+          "maxTier2Attempts": 1
+        }
+      },
+      "code": {
+        "activeEngines": [
+          "github",
+          "stackoverflow",
+          "grep-app",
+          "context7",
+          "npm",
+          "crates",
+          "pypi",
+          "mdn",
+          "deepwiki",
+          "hackernews"
+        ],
+        "signalGating": true,
+        "aiPool": {
+          "slots": 1,
+          "expandOnCoreFailure": false,
+          "strategy": "keyless-first",
+          "selectionMode": "priority",
+          "tier1Chain": [
+            "parallel",
+            "exa",
+            "keenable"
+          ],
+          "tier2Chain": [
+            "parallel",
+            "exa",
+            "keenable"
+          ],
+          "slotDeadlineMs": 4500,
+          "maxTier1Attempts": 2,
+          "maxTier2Attempts": 1
+        }
+      },
+      "science": {
+        "activeEngines": [
+          "openalex",
+          "europepmc",
+          "crossref",
+          "arxiv",
+          "semanticscholar",
+          "inspire",
+          "hal"
+        ],
+        "signalGating": true,
+        "aiPool": {
+          "slots": 1,
+          "expandOnCoreFailure": false,
+          "strategy": "keyless-first",
+          "selectionMode": "priority",
+          "tier1Chain": [
+            "exa",
+            "keenable",
+            "parallel"
+          ],
+          "tier2Chain": [
+            "exa",
+            "keenable",
+            "parallel",
+            "jina-search"
+          ],
+          "slotDeadlineMs": 4500,
+          "maxTier1Attempts": 2,
+          "maxTier2Attempts": 1
+        }
+      },
+      "news": {
+        "activeEngines": [
+          "google-news",
+          "bing-news",
+          "duckduckgo-news",
+          "substack"
+        ],
+        "aiPool": {
+          "slots": 1,
+          "expandOnCoreFailure": false,
+          "strategy": "keyless-first",
+          "selectionMode": "priority",
+          "tier1Chain": [
+            "tinyfish",
+            "exa",
+            "keenable"
+          ],
+          "tier2Chain": [
+            "tinyfish",
+            "exa",
+            "keenable"
+          ],
+          "slotDeadlineMs": 4500,
+          "maxTier1Attempts": 2,
+          "maxTier2Attempts": 1
+        }
+      },
+      "images": {
+        "activeEngines": [
+          "openverse",
+          "wikimedia"
+        ],
+        "aiPool": {
+          "slots": 1,
+          "expandOnCoreFailure": false,
+          "strategy": "keyless-first",
+          "selectionMode": "priority",
+          "tier1Chain": [
+            "firecrawl",
+            "parallel"
+          ],
+          "tier2Chain": [
+            "firecrawl",
+            "parallel",
+            "jina-search"
+          ],
+          "slotDeadlineMs": 4500,
+          "maxTier1Attempts": 2,
+          "maxTier2Attempts": 1
+        }
+      },
+      "videos": {
+        "activeEngines": [
+          "youtube",
+          "internet-archive"
+        ]
+      }
+    },
+    "reader": {
+      "strategy": "keyless-first",
+      "standardChain": [
+        "jina-reader",
+        "keenable",
+        "firecrawl",
+        "tavily",
+        "parallel",
+        "exa",
+        "you"
+      ],
+      "jsCloudflareChain": [
+        "jina-reader",
+        "firecrawl",
+        "tavily",
+        "parallel",
+        "exa",
+        "you"
+      ],
+      "tier2Chain": [
+        "jina-reader",
+        "firecrawl",
+        "keenable",
+        "tavily",
+        "exa",
+        "you",
+        "parallel"
+      ]
+    },
+    "news": {
+      "region": "auto",
+      "googleNewsDecode": "lazy-only",
+      "maxGoogleNewsDecodes": 6,
+      "substackSearch": true,
+      "runOnEmptyQuery": false,
+      "customFeeds": []
+    },
+    "fusion": {
+      "method": "rrf",
+      "rrfK": 60,
+      "engineWeights": {
+        "keenable": 1.16,
+        "jina-search": 1,
+        "tavily": 1.2,
+        "firecrawl": 1.16,
+        "exa": 1.22,
+        "you": 1.15,
+        "parallel": 1.2,
+        "tinyfish": 1.14,
+        "jina-reader": 1,
+        "duckduckgo": 1.25,
+        "wikipedia": 1.18,
+        "marginalia": 0.92,
+        "github": 1.14,
+        "stackoverflow": 1.12,
+        "grep-app": 1.1,
+        "context7": 1.24,
+        "deepwiki": 1.2,
+        "gitmcp": 1.22,
+        "npm": 1.08,
+        "crates": 1.08,
+        "pypi": 1.08,
+        "mdn": 1.2,
+        "hackernews": 0.98,
+        "openalex": 1.2,
+        "europepmc": 1.16,
+        "crossref": 1.05,
+        "arxiv": 1.12,
+        "semanticscholar": 1.22,
+        "inspire": 1.08,
+        "hal": 1.04,
+        "pubmed": 1.14,
+        "openaire": 1.14,
+        "datacite": 1.04,
+        "core": 1.12,
+        "google-news": 1.1,
+        "bing-news": 1.1,
+        "duckduckgo-news": 1.12,
+        "substack": 1.1,
+        "openverse": 1.05,
+        "wikimedia": 1,
+        "youtube": 1.05,
+        "internet-archive": 0.95
+      },
+      "engineFamilies": {
+        "jina-search": "jina",
+        "jina-reader": "jina",
+        "bing-news": "bing-news-index",
+        "duckduckgo-news": "bing-news-index"
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "pharol_search",
+      "title": "Pharol Search (Web, News, Code, Science, Media & Instant)",
+      "description": "Unified privacy-focused metasearch mirroring the Pharol CLI. Supports inline !bangs (!news, !gh, !docs, !deepwiki, !pkg, !so, !hn, !paper, !arxiv, !dataset, !img, !vid, !wiki) and inline modifiers (from:today|week|month|year|all, in:portugal|us|uk|..., access:free|open-wire|all, topic:top|technology|science|business, site:, filetype:, intitle:, \"exact\", -exclude). Returns compact parsedQuery and warnings alongside results. Set mode=\"suggest\" for autocomplete or mode=\"weather\" for forecasts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query (or city name for mode=\"weather\"). May be omitted when browsing news headlines (category=\"news\")."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "search",
+              "suggest",
+              "weather"
+            ],
+            "description": "Execution mode (default: \"search\")."
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "all",
+              "news",
+              "code",
+              "science",
+              "images",
+              "videos"
+            ],
+            "description": "Search vertical category (default: \"all\")."
+          },
+          "region": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "global",
+              "pt-PT",
+              "pt-BR",
+              "en-US",
+              "en-GB",
+              "es-ES",
+              "fr-FR",
+              "de-DE"
+            ],
+            "description": "Country/language targeting (default: \"auto\"; inline in:<region> overrides)."
+          },
+          "timeRange": {
+            "type": "string",
+            "enum": [
+              "all",
+              "day",
+              "week",
+              "month",
+              "year"
+            ],
+            "description": "Freshness window (default: \"all\"; inline from:<window> overrides)."
+          },
+          "engines": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional list of engine or wire IDs (e.g. [\"duckduckgo\", \"marginalia\"])."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "Result page from 1 to 10 (default: 1)."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 25,
+            "description": "Maximum results to return (default: 15, max: 25)."
+          },
+          "fusion": {
+            "type": "string",
+            "enum": [
+              "rrf",
+              "consensus",
+              "weighted",
+              "recency"
+            ],
+            "description": "Result fusion algorithm override."
+          },
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "keyless-first",
+              "keyed-first",
+              "keyless-only",
+              "keyed-only"
+            ],
+            "description": "Provider tier resolution strategy override for the category AI pool."
+          },
+          "tier1": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional Tier 1 AI provider IDs for the category AI pool."
+          },
+          "noAi": {
+            "type": "boolean",
+            "description": "When true, disables AI search pools for this invocation (zero-AI mode)."
+          },
+          "profile": {
+            "type": "string",
+            "enum": [
+              "balanced",
+              "zero-ai",
+              "max-recall"
+            ],
+            "description": "Named search profile preset overlay."
+          },
+          "topic": {
+            "type": "string",
+            "enum": [
+              "TOP",
+              "TECHNOLOGY",
+              "SCIENCE",
+              "BUSINESS"
+            ],
+            "description": "News headline topic when category=\"news\" (inline topic: overrides)."
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "free",
+              "open-wire",
+              "all"
+            ],
+            "description": "News source access filter (inline access: overrides)."
+          }
+        }
+      }
+    },
+    {
+      "name": "pharol_read",
+      "title": "Pharol Webpage & Document Reader",
+      "description": "Extract clean readable content from one public HTTP(S) URL (`url`) or a parallel batch (`urls`, up to 5) using direct extraction and keyless-first fallbacks. Supports `maxChars` (default 16000) and `offset` pagination, returning YAML frontmatter with extractor/access/truncation metadata in markdown mode. Rejects non-public/private/loopback URLs and embedded credentials.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Single public HTTP(S) URL to extract (no embedded credentials or private/loopback hosts)."
+          },
+          "urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 5,
+            "description": "Optional batch of 1 to 5 public HTTP(S) URLs to read in parallel."
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "markdown",
+              "text",
+              "json"
+            ],
+            "description": "Output format: \"markdown\" (default, includes YAML metadata frontmatter), \"text\", or structured \"json\"."
+          },
+          "maxChars": {
+            "type": "integer",
+            "minimum": 500,
+            "maximum": 100000,
+            "description": "Maximum body characters to return per page for markdown/text output (default: 16000)."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Character offset for paginating long articles (default: 0)."
+          }
+        }
+      }
+    },
+    {
+      "name": "pharol_paper",
+      "title": "Pharol Academic Paper & Citation Graph",
+      "description": "Scholarly paper search and OpenAlex citation-graph workflows. Use action=\"search\" for keywords, \"get\" for DOI/OpenAlex metadata & OA links, \"fulltext\" for PMC/arXiv HTML text, \"citing\"/\"referenced\" for one-hop citation graphs, and \"status\" for OpenAlex usage metrics.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "search",
+              "get",
+              "fulltext",
+              "citing",
+              "referenced",
+              "status"
+            ],
+            "description": "Paper operation to perform."
+          },
+          "query": {
+            "type": "string",
+            "description": "Keyword query (required for action=\"search\")."
+          },
+          "identifier": {
+            "type": "string",
+            "description": "Exact DOI or OpenAlex work ID/URL (required for get, fulltext, citing, referenced)."
+          },
+          "sources": {
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "fast",
+                  "fastest",
+                  "all"
+                ]
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "openalex",
+                    "crossref",
+                    "arxiv",
+                    "pubmed",
+                    "europepmc",
+                    "semanticscholar",
+                    "openaire",
+                    "hal",
+                    "datacite",
+                    "inspire",
+                    "core"
+                  ]
+                }
+              }
+            ],
+            "description": "Optional source preset or explicit adapter list for action=\"search\"."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "description": "Page number for action=\"search\" (default: 1)."
+          },
+          "maxResults": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Maximum papers to return (default: 10)."
+          },
+          "maxPages": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "description": "Maximum OpenAlex pagination hops for citing/referenced (default: 3)."
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "pharol_config",
+      "title": "Pharol Profile & Status",
+      "description": "Inspect or update the shared Pharol search profile (~/.pharol/config.json) and view redacted provider/cooldown readiness. Mutating actions (\"set\", \"reset\") are allowed only over local stdio (pharol mcp) or verified same-origin loopback HTTP. Raw API keys are never accepted or returned; manage keys via `pharol keys` or Settings UI.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "show",
+              "set",
+              "reset",
+              "keys_status",
+              "capabilities"
+            ],
+            "description": "Configuration or status action."
+          },
+          "path": {
+            "type": "string",
+            "description": "Dot-delimited profile path (required for action=\"set\", e.g. \"fusion.method\")."
+          },
+          "value": {
+            "type": "string",
+            "description": "New field value (required for action=\"set\", e.g. \"consensus\")."
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    }
+  ],
+  "options": {
+    "fusionMethods": [
+      "rrf",
+      "consensus",
+      "weighted",
+      "recency"
+    ],
+    "strategies": [
+      "keyless-first",
+      "keyed-first",
+      "keyless-only",
+      "keyed-only"
+    ],
+    "selectionModes": [
+      "priority",
+      "weighted-rotation",
+      "round-robin"
+    ],
+    "categories": [
+      "all",
+      "code",
+      "science",
+      "news",
+      "images",
+      "videos"
+    ]
+  }
+}

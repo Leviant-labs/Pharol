@@ -52,7 +52,7 @@ const paperActions = ['search', 'get', 'fulltext', 'citing', 'referenced', 'stat
 const configSubcommands = ['show', 'set', 'edit', 'export', 'import', 'reset'] as const;
 const keysSubcommands = ['list', 'set', 'remove', 'clear', 'import-env'] as const;
 const pluginSubcommands = ['install', 'print-config'] as const;
-const pluginClients = ['antigravity', 'claude', 'opencode', 'cursor'] as const;
+const pluginClients = ['antigravity', 'claude', 'opencode', 'cursor', 'dsh'] as const;
 
 type ConfigSubcommand = (typeof configSubcommands)[number];
 type KeysSubcommand = (typeof keysSubcommands)[number];
@@ -87,7 +87,7 @@ const help = `Usage: pharol search [options] [query]
        pharol paper <search|get|fulltext|citing|referenced|status> [options] [arg]
        pharol keys <list|set|remove|clear|import-env> [args]
        pharol config <show|set|edit|export|import|reset> [args]
-       pharol plugin <install|print-config> [antigravity|claude|opencode|cursor] [--npx] [--target <dir>]
+       pharol plugin <install|print-config> [antigravity|claude|opencode|cursor|dsh] [--npx] [--target <dir>]
        pharol ui [--port <n>] [--host <host>] [--dir <path>] [--dev] [--rebuild] [--update] [--no-open] [--dry-run] [--json]
        pharol mcp
 
@@ -143,9 +143,9 @@ Config commands (~/.pharol/config.json):
 
 Plugin commands:
   plugin install [client] [--npx] [--target <dir>] [--json]
-                         Install Antigravity plugin bundle or print MCP config for claude/opencode/cursor
+                         Install Antigravity bundle or stage the native dsh folder (default: ~/.dsh/pharol-plugin); other clients print MCP config
   plugin print-config [client] [--npx] [--json]
-                         Print ready-to-paste MCP server JSON config
+                         Print ready-to-paste MCP server JSON config (not for dsh bundles)
 
 UI command:
   ui [--port <n>] [--host <host>] [--dir <path>] [--dev] [--rebuild] [--update] [--no-open] [--dry-run] [--json]
@@ -399,6 +399,9 @@ function parsePlugin(args: string[]) {
   const client: PluginClient = rawClient
     ? choice('plugin client', rawClient.trim().toLowerCase(), pluginClients)
     : 'antigravity';
+  if (client === 'dsh' && subcommand === 'print-config') {
+    throw new Error('dsh has no print-config; use `pharol plugin install dsh --target <dir>`, then add that folder in DSH Settings → Plugins');
+  }
 
   return {
     subcommand,
@@ -1013,6 +1016,36 @@ function resolvePluginSourceDir(): string {
   return found;
 }
 
+function resolveDshBundleDir(): string {
+  const candidates = [
+    path.resolve(__dirname, '../plugin/dsh'),
+    path.resolve(__dirname, '../packages/dsh-plugin'),
+    path.resolve(__dirname, '../../packages/dsh-plugin'),
+  ];
+  const found = candidates.find((dir) => fs.existsSync(path.join(dir, 'cordis.patch.yml')));
+  if (!found) throw new Error('Packaged Pharol DSH bundle could not be found');
+  return found;
+}
+
+/** Stage the self-contained folder for DSH Settings → Plugins → Add plugin → local directory. */
+function installDshBundle(target?: string): { targetDir: string; files: string[] } {
+  const source = resolveDshBundleDir();
+  const targetDir = target ? path.resolve(target) : path.join(os.homedir(), '.dsh', 'pharol-plugin');
+  const files = [
+    'package.json', 'index.js', 'client.js', 'menu.js', 'cordis.patch.yml', 'provider-catalog.json',
+    'icon.svg', 'README.md', 'docs/DETAIL.md', 'locale/en.json', 'locale/zh.json',
+    'skills/pharol/SKILL.md', 'skills/pharol/references/operators-and-engines.md',
+  ];
+  for (const rel of files) {
+    const src = path.join(source, rel);
+    if (!fs.existsSync(src)) throw new Error(`Packaged Pharol DSH bundle is missing ${rel}; run npm run build:dsh`);
+    const dest = path.join(targetDir, rel);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(src, dest);
+  }
+  return { targetDir, files };
+}
+
 function buildMcpClientConfig(client: PluginClient, useNpx: boolean) {
   const cliEntry = path.resolve(__filename).replace(/\\/g, '/');
   const serverSpec = useNpx
@@ -1063,6 +1096,16 @@ async function runPluginCommand(options: {
   target?: string;
   json: boolean;
 }): Promise<number> {
+  if (options.client === 'dsh') {
+    const { targetDir, files } = installDshBundle(options.target);
+    if (options.json) {
+      process.stdout.write(`${JSON.stringify({ client: 'dsh', targetDir, files, note: 'In DSH open Settings → Plugins → Add plugin → local directory, select this folder, enable Pharol, then open Settings → Pharol to configure provider keys and search policy.' }, null, 2)}\n`);
+    } else {
+      process.stdout.write(`Prepared the Pharol bundle for DeepSeek Harness at ${targetDir}\nIn DSH, open Settings → Plugins → Add plugin → local directory and select that folder.\nThen open Settings → Pharol for provider keys and search policy. It reuses your installed Pharol CLI; keys already in DSH Models or the environment are inherited automatically.\n`);
+    }
+    return 0;
+  }
+
   const config = buildMcpClientConfig(options.client, options.useNpx);
   if (options.subcommand === 'print-config') {
     process.stdout.write(`${JSON.stringify(config, null, 2)}\n`);

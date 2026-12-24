@@ -266,7 +266,7 @@ pharol search --json "!news from:today in:portugal"
 pharol search --json --fusion rrf --no-ai "sqlite wal mode"
 pharol read --format markdown https://en.wikipedia.org/wiki/Lisbon
 pharol paper search --sources fast "retrieval augmented generation"
-pharol plugin install antigravity   # or: claude | opencode | cursor
+pharol plugin install antigravity   # or: claude | opencode | cursor | dsh
 pharol ui                           # launch the web UI (http://localhost:3000)
 pharol keys list
 pharol config show
@@ -280,6 +280,7 @@ without installing Next.js or React or needing a running web server.
 - **Shared encrypted credential vault:** On local/self-hosted installs (`PHAROL_CREDENTIAL_STORE_MODE=auto|local|cookie-only`), API keys saved via **Settings → Keys & Quotas** or `pharol keys set <provider> [--stdin]` are encrypted with AES-256-GCM in `~/.pharol/credentials.enc` (honoring `PHAROL_DATA_DIR`) and shared across Web UI, CLI, local stdio MCP (`pharol mcp`), and local HTTP `/api/mcp`. Hosted/proxied deployments fail closed to isolated per-browser `HttpOnly` cookies.
 - **4-tool MCP surface (`pharol_search`, `pharol_read`, `pharol_paper`, `pharol_config`):** Exposed identically over both `pharol mcp` (stdio, recommended) and `/api/mcp` (HTTP JSON-RPC). Mutating `pharol_config` actions (`set`, `reset`) are restricted to stdio or verified same-origin loopback HTTP.
 - **AI client plugin & skill bundle:** Ready-to-install bundle in `packages/plugin/` (`plugin.json`, `mcp_config.json`, `skills/pharol/SKILL.md`, `references/operators-and-engines.md`, `rules/AGENTS.md`).
+- **DeepSeek Harness native bundle:** `node packages/cli/dist/cli.js plugin install dsh --target <dir>` stages the self-contained [Pharol DSH bundle](./packages/dsh-plugin/README.md) (the same installer is `pharol plugin install dsh` once this CLI build is published). Add that folder in DSH **Settings → Plugins → Add plugin → local directory**. It registers the same Pharol skill and four tools through DSH's MCP client, and adds **Settings → Pharol** for provider keys, engines, AI fallback, fusion and reader policy. It inherits provider keys saved in DSH Models and environment variables without copying them into config. Build from a checkout with `npm run build:dsh`, test with `npm run test:dsh`. The native bundle requires DSH 0.3.0-rc.5 or newer in the 0.3 line.
 - **License:** Pharol is distributed under **AGPL-3.0-or-later** (see root [LICENSE](./LICENSE) and [third_party/searxng/NOTICE.md](./third_party/searxng/NOTICE.md)) because it includes a SearXNG-derived DuckDuckGo adapter.
 - Run `npm run test:cli` for subprocess tests and `npm run smoke:cli` to pack, install, and smoke-test the tarball (including `impit` and the stdio MCP handshake).
 

@@ -12,6 +12,12 @@ The server is just the published CLI:
 npx -y @leviant-labs/pharol-cli mcp
 ```
 
+Using **DeepSeek Harness**? Stage a native DSH bundle instead: `node
+packages/cli/dist/cli.js plugin install dsh --target <dir>` from this checkout
+(or `pharol plugin install dsh --target <dir>` after the CLI is republished), then add that folder in **Settings → Plugins → Add
+plugin → local directory**. The [DSH bundle README](../dsh-plugin/README.md)
+explains its **Settings → Pharol** provider/key/page and the inherited DSH keys.
+
 Most engines work keylessly. Optional provider keys live in one **shared
 vault** (`~/.pharol/credentials.enc`) read by the CLI, the MCP server, and
 the web app alike — save a key once with `pharol keys set <provider>`
